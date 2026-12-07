@@ -194,6 +194,10 @@ pub fn error_text(e: &anyhow::Error) -> String {
     let s = e.to_string();
     if crate::client::is_offline(e) {
         crate::i18n::t("status.offline")
+    } else if s == crate::client::TIMEOUT {
+        crate::i18n::t("error.timeout")
+    } else if s == crate::client::CLOSED {
+        crate::i18n::t("error.closed")
     } else if s.chars().count() > 300 {
         s.chars().take(300).collect::<String>() + "…"
     } else {

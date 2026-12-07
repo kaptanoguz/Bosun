@@ -48,8 +48,11 @@ pub async fn run() -> Result<()> {
     tokio::spawn(state::container_watch(ctx.clone()));
     let c = ctx.clone();
     tokio::spawn(async move {
-        // İlk ölçüm ayar önerileri için gerekli; taramayı biraz geciktir.
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        // İlk ölçüm ayar önerileri için gerekli; taramayı biraz geciktir, istek gelirse hemen başla.
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {}
+            _ = c.rescan.notified() => {}
+        }
         state::scanner(c).await
     });
 

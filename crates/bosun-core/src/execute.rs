@@ -1,10 +1,11 @@
 //! Onaylanmış bir planın uygulanması. Her yol, uygulamadan hemen önce politika ile
 //! yeniden doğrulanır; plan oluşturulduktan sonra değişen yollar atlanır.
 
-use crate::categories::Method;
+use crate::categories::{CategoryId, Method};
 use crate::plan::CleanupPlan;
 use crate::policy::Policy;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Gerçek silme işlemlerini soyutlar (testlerde sahte uygulama kullanılır).
@@ -58,6 +59,7 @@ pub fn execute(
         dry_run,
         ..Default::default()
     };
+    let mut roots_cache: HashMap<CategoryId, Vec<PathBuf>> = HashMap::new();
     for item in &plan.items {
         // Kapsayıcı öğeleri dosya değil, sabit komutlardır.
         if item.method == Method::Command {
@@ -78,7 +80,9 @@ pub fn execute(
             }
             continue;
         }
-        let roots = item.category.roots(policy.home());
+        let roots = roots_cache
+            .entry(item.category)
+            .or_insert_with(|| item.category.roots(policy.home()));
         let Some(root) = roots.iter().find(|r| item.path.starts_with(r)) else {
             rep.skipped.push(Failure {
                 path: item.path.clone(),

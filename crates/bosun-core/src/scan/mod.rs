@@ -215,11 +215,11 @@ pub fn scan_category_with(
         | CategoryId::CargoCache
         | CategoryId::FlatpakCache
         | CategoryId::DevCaches
-        | CategoryId::SteamCache => roots.iter().flat_map(|r| children(r)).collect(),
+        | CategoryId::SteamCache => roots.iter().flat_map(|r| children(r, cancel)).collect(),
         CategoryId::Trash => {
             let r = &roots[0];
-            let mut v = children(&r.join("files"));
-            v.extend(children(&r.join("info")));
+            let mut v = children(&r.join("files"), cancel);
+            v.extend(children(&r.join("info"), cancel));
             v
         }
         CategoryId::UserCache => {
@@ -281,14 +281,14 @@ pub fn scan_category_with(
         ),
         CategoryId::FlatpakUnused => flatpak_unused(&roots[0]),
         CategoryId::ContainerCache => crate::containers::scan(),
-        CategoryId::BrokenLinks => leftovers::broken_links(home),
+        CategoryId::BrokenLinks => leftovers::broken_links_with(home, cancel),
         CategoryId::OrphanLaunchers => {
             leftovers::orphan_launchers(home, &leftovers::ProgramIndex::new(home))
         }
         CategoryId::LeftoverConfigs => {
             let idx = leftovers::ProgramIndex::new(home);
             let installed = leftovers::installed_names(home, &idx);
-            leftovers::leftover_dirs(home, &installed)
+            leftovers::leftover_dirs_with(home, &installed, cancel)
         }
         CategoryId::OrphanPackages => leftovers::orphan_packages(),
         CategoryId::ResidualPackages => leftovers::residual_packages(),

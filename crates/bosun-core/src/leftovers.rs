@@ -3,12 +3,15 @@
 //! Burada yalnızca **bulunur**; silme her zaman plan + onay üzerinden olur.
 
 use crate::scan::ScanItem;
-use crate::util::path_size;
+use crate::util::path_size_with;
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
+
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// Kırık bağlantı taramasında içine girilmeyen klasörler (büyük, gizli ya da başkasına ait).
 const LINK_SKIP: &[&str] = &[
@@ -52,9 +55,15 @@ fn modified(p: &Path) -> Option<DateTime<Utc>> {
 
 /// Hedefi olmayan sembolik bağlantılar. Bağlantının kendisi silinir, hedef zaten yoktur.
 pub fn broken_links(home: &Path) -> Vec<ScanItem> {
+    broken_links_with(home, &NEVER)
+}
+
+/// İptal bayrağı ve tek dosya sistemi sınırıyla kırık sembolik bağlantıları tarar.
+pub fn broken_links_with(home: &Path, cancel: &AtomicBool) -> Vec<ScanItem> {
     let mut out = Vec::new();
     let walker = WalkDir::new(home)
         .follow_links(false)
+        .same_file_system(true)
         .max_depth(5)
         .into_iter()
         .filter_entry(|e| {
@@ -65,7 +74,10 @@ pub fn broken_links(home: &Path) -> Vec<ScanItem> {
             let name = e.file_name().to_string_lossy();
             !LINK_SKIP.iter().any(|s| *s == name || Path::new(s) == rel)
         });
-    for e in walker.filter_map(Result::ok) {
+    for (n, e) in walker.filter_map(Result::ok).enumerate() {
+        if n % 2048 == 0 && cancel.load(Ordering::Relaxed) {
+            break;
+        }
         if !e.path_is_symlink() {
             continue;
         }
@@ -410,6 +422,7 @@ pub fn matches_installed(dir_name: &str, installed: &HashSet<String>) -> bool {
 fn newest_mtime(dir: &Path) -> Option<SystemTime> {
     WalkDir::new(dir)
         .follow_links(false)
+        .same_file_system(true)
         .max_depth(3)
         .into_iter()
         .filter_map(Result::ok)
@@ -420,13 +433,28 @@ fn newest_mtime(dir: &Path) -> Option<SystemTime> {
 /// `~/.config` ve `~/.local/share` içinde kurulu hiçbir yazılımla eşleşmeyen ve uzun süredir
 /// dokunulmamış klasörler. Bu bir tahmindir; arayüz bunları asla otomatik seçmez.
 pub fn leftover_dirs(home: &Path, installed: &HashSet<String>) -> Vec<ScanItem> {
+    leftover_dirs_with(home, installed, &NEVER)
+}
+
+/// İptal bayrağıyla sahipsiz kalmış olabilecek klasörleri tarar.
+pub fn leftover_dirs_with(
+    home: &Path,
+    installed: &HashSet<String>,
+    cancel: &AtomicBool,
+) -> Vec<ScanItem> {
     let keep: HashSet<String> = CONFIG_KEEP.iter().map(|k| normalize(k)).collect();
     let mut out = Vec::new();
     for base in [home.join(".config"), home.join(".local/share")] {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let Ok(rd) = std::fs::read_dir(&base) else {
             continue;
         };
         for e in rd.filter_map(Result::ok) {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             let p = e.path();
             let Ok(m) = p.symlink_metadata() else {
                 continue;
@@ -445,7 +473,7 @@ pub fn leftover_dirs(home: &Path, installed: &HashSet<String>) -> Vec<ScanItem> 
                 .and_then(|t| SystemTime::now().duration_since(t).ok())
                 .is_some_and(|age| age > Duration::from_secs(STALE_LEFTOVER_DAYS * 86_400));
             if stale {
-                let bytes = path_size(&p);
+                let bytes = path_size_with(&p, cancel);
                 out.push(ScanItem {
                     path: p.clone(),
                     bytes,

@@ -14,7 +14,7 @@ use bosun_core::scan::{self, ScanResult};
 use bosun_core::Policy;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, Notify, RwLock};
@@ -22,6 +22,13 @@ use uuid::Uuid;
 
 /// Grafikler için tutulan geçmiş süresi.
 const HISTORY_SECS: u64 = 3600;
+
+/// Disk kullanımı önbelleği: nesil numarasıyla kilitsiz geçersiz kılma.
+pub struct UsageCache {
+    pub generation: u64,
+    pub since: Instant,
+    pub sizes: bosun_core::usage::SizeCache,
+}
 
 pub struct State {
     pub cfg: Config,
@@ -54,14 +61,16 @@ pub struct Ctx {
     pub rescan: Arc<Notify>,
     pub scan_done: Arc<Notify>,
     /// Başlayan ve biten son taramanın sıra numarası.
-    pub scan_started: Arc<std::sync::atomic::AtomicU64>,
-    pub scan_finished: Arc<std::sync::atomic::AtomicU64>,
+    pub scan_started: Arc<AtomicU64>,
+    pub scan_finished: Arc<AtomicU64>,
     /// Süren taramayı iptal etmek için.
     pub scan_cancel: Arc<AtomicBool>,
     pub scanning: Arc<AtomicBool>,
     pub http: reqwest::Client,
     /// Disk kullanımı ekranı için klasör boyutları ve ne zaman hesaplandıkları.
-    pub usage: Arc<std::sync::Mutex<(Instant, bosun_core::usage::SizeCache)>>,
+    pub usage: Arc<std::sync::Mutex<UsageCache>>,
+    /// Temizlik sonrası boyut önbelleğini kilitsiz geçersiz kılmak için nesil sayacı.
+    pub usage_gen: Arc<AtomicU64>,
 }
 
 /// Sohbet geçmişinin diskteki yeri (yalnızca kullanıcı okuyabilir).
@@ -130,7 +139,12 @@ impl Ctx {
             scan_finished: Default::default(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: Arc::new(AtomicBool::new(false)),
-            usage: Arc::new(std::sync::Mutex::new((Instant::now(), Default::default()))),
+            usage: Arc::new(std::sync::Mutex::new(UsageCache {
+                generation: 0,
+                since: Instant::now(),
+                sizes: Default::default(),
+            })),
+            usage_gen: Arc::new(AtomicU64::new(0)),
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(90))
                 .build()
@@ -148,7 +162,7 @@ impl Ctx {
     /// Bir tarama başlatır ve bitmesini bekler. İstekten *sonra* başlamış bir taramayı
     /// bekler: o an süren bir tarama (örneğin temizlikten önce başlamış olan) eski durumu
     /// gösterebilir.
-    pub async fn scan_now(&self) -> Arc<ScanResult> {
+    pub async fn scan_now(&self) -> anyhow::Result<Arc<ScanResult>> {
         // Bu istekten sonra başlayacak ilk taramanın numarası.
         let target = self.scan_started.load(Ordering::SeqCst) + 1;
         self.rescan.notify_one();
@@ -166,15 +180,43 @@ impl Ctx {
             .await
             .scan
             .clone()
-            .expect("scan result missing")
+            .ok_or_else(|| anyhow::anyhow!("scan did not complete"))
     }
 
-    /// Tarama sonucu yoksa önce tarar.
-    pub async fn ensure_scan(&self) -> Arc<ScanResult> {
+    /// Tarama sonucu yoksa mevcut taramayı bekler ya da yenisini başlatır.
+    pub async fn ensure_scan(&self) -> anyhow::Result<Arc<ScanResult>> {
         if let Some(s) = self.state.read().await.scan.clone() {
-            return s;
+            return Ok(s);
         }
-        self.scan_now().await
+        let started = self.scan_started.load(Ordering::SeqCst);
+        let finished = self.scan_finished.load(Ordering::SeqCst);
+        let target = if started > finished {
+            started
+        } else {
+            if let Some(s) = self.state.read().await.scan.clone() {
+                return Ok(s);
+            }
+            self.rescan.notify_one();
+            started + 1
+        };
+        loop {
+            let done = self.scan_done.notified();
+            tokio::pin!(done);
+            done.as_mut().enable();
+            if let Some(s) = self.state.read().await.scan.clone() {
+                return Ok(s);
+            }
+            if self.scan_finished.load(Ordering::SeqCst) >= target {
+                break;
+            }
+            done.await;
+        }
+        self.state
+            .read()
+            .await
+            .scan
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("scan did not complete"))
     }
 
     /// Kural motorunu güncel verilerle yeniden çalıştırır.
@@ -322,12 +364,30 @@ pub async fn scanner(ctx: Ctx) {
         ctx.scanning.store(true, Ordering::SeqCst);
         let (cancel, events) = (ctx.scan_cancel.clone(), ctx.events.clone());
         let result = tokio::task::spawn_blocking(move || {
-            scan::scan_all_with(&home, &opts, &cancel, |done, total, id| {
+            let current: std::cell::Cell<Option<(bosun_core::CategoryId, Instant)>> =
+                std::cell::Cell::new(None);
+            let res = scan::scan_all_with(&home, &opts, &cancel, |done, total, id| {
+                if let Some((prev_id, started)) = current.take() {
+                    let ms = started.elapsed().as_millis();
+                    if ms >= 5_000 {
+                        tracing::info!("slow scan category {}: {} ms", prev_id.as_str(), ms);
+                    }
+                }
+                if done < total {
+                    current.set(Some((id, Instant::now())));
+                }
                 let _ = events.send(bosun_core::ipc::Event {
                     event: "scan_progress".into(),
                     data: json!({ "done": done, "total": total, "category": id, "title": id.title(lang) }),
                 });
-            })
+            });
+            if let Some((prev_id, started)) = current.take() {
+                let ms = started.elapsed().as_millis();
+                if ms >= 5_000 {
+                    tracing::info!("slow scan category {}: {} ms", prev_id.as_str(), ms);
+                }
+            }
+            res
         })
         .await;
         ctx.scanning.store(false, Ordering::SeqCst);
@@ -339,16 +399,30 @@ pub async fn scanner(ctx: Ctx) {
             }
             Ok(Some(scan)) => {
                 let scan = Arc::new(scan);
-                let mut st = ctx.state.write().await;
-                let (notify_on, weekly) = (st.cfg.notifications, st.cfg.weekly_summary);
+                let (notify_on, weekly, latest) = {
+                    let st = ctx.state.read().await;
+                    (
+                        st.cfg.notifications,
+                        st.cfg.weekly_summary,
+                        st.history.back().cloned(),
+                    )
+                };
+                let sc = scan.clone();
+                let advice = match latest {
+                    Some(snap) => {
+                        tokio::task::spawn_blocking(move || advice::collect(&snap, Some(&sc), lang))
+                            .await
+                            .unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                };
                 crate::notify::weekly_summary(scan.reclaimable_bytes(), notify_on && weekly, lang);
-                let latest = st.history.back().cloned();
-                st.advice = latest
-                    .map(|s| advice::collect(&s, Some(&scan), lang))
-                    .unwrap_or_default();
-                st.failed_units = failed;
-                st.scan = Some(scan.clone());
-                drop(st);
+                {
+                    let mut st = ctx.state.write().await;
+                    st.advice = advice;
+                    st.failed_units = failed;
+                    st.scan = Some(scan.clone());
+                }
                 tracing::info!(
                     "scan finished in {} ms, {} reclaimable",
                     scan.duration_ms,
@@ -397,4 +471,69 @@ pub async fn failed_units() -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ctx() -> Ctx {
+        let cfg = Config {
+            persist_chat: false,
+            ..Default::default()
+        };
+        let host = HostInfo {
+            hostname: "test".into(),
+            os: "Linux".into(),
+            kernel: "6.0".into(),
+            cpu_brand: "CPU".into(),
+        };
+        Ctx::new(cfg, host)
+    }
+
+    #[tokio::test]
+    async fn ensure_scan_waits_for_in_flight_scan_without_retriggering() {
+        let ctx = test_ctx();
+        ctx.scan_started.store(1, Ordering::SeqCst);
+        ctx.scan_finished.store(0, Ordering::SeqCst);
+
+        let ctx2 = ctx.clone();
+        let handle = tokio::spawn(async move { ctx2.ensure_scan().await });
+        tokio::task::yield_now().await;
+
+        {
+            let mut st = ctx.state.write().await;
+            st.scan = Some(Arc::new(ScanResult {
+                ts: chrono::Utc::now(),
+                duration_ms: 1,
+                categories: vec![],
+            }));
+        }
+        ctx.scan_finished.store(1, Ordering::SeqCst);
+        ctx.scan_done.notify_waiters();
+
+        let res = handle.await.unwrap();
+        assert!(res.is_ok());
+        // ensure_scan must not have queued a duplicate rescan permit.
+        let extra = tokio::time::timeout(Duration::from_millis(20), ctx.rescan.notified()).await;
+        assert!(extra.is_err());
+    }
+
+    #[tokio::test]
+    async fn scan_now_and_ensure_scan_return_err_when_scan_has_no_result() {
+        let ctx = test_ctx();
+        let ctx2 = ctx.clone();
+        let h1 = tokio::spawn(async move { ctx2.scan_now().await });
+        tokio::task::yield_now().await;
+        ctx.scan_finished.store(1, Ordering::SeqCst);
+        ctx.scan_done.notify_waiters();
+        assert!(h1.await.unwrap().is_err());
+
+        let ctx3 = ctx.clone();
+        let h2 = tokio::spawn(async move { ctx3.ensure_scan().await });
+        tokio::task::yield_now().await;
+        ctx.scan_finished.store(2, Ordering::SeqCst);
+        ctx.scan_done.notify_waiters();
+        assert!(h2.await.unwrap().is_err());
+    }
 }
