@@ -29,10 +29,17 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
 
 /// Servis kapalıyken dönen hata; arayüz bunu "servis çalışmıyor" olarak gösterir.
 pub const OFFLINE: &str = "DAEMON_OFFLINE";
+/// Servis zamanında yanıt vermediğinde dönen hata.
+pub const TIMEOUT: &str = "DAEMON_TIMEOUT";
+/// Servis yanıt vermeden bağlantıyı kapattığında dönen hata.
+pub const CLOSED: &str = "DAEMON_CLOSED";
 
 fn timeout_for(method: &str) -> Duration {
     match method {
-        "chat" | "scan" | "usage" => Duration::from_secs(120),
+        "plan.approve" => Duration::from_secs(600),
+        "chat" | "scan" | "usage" | "plan.create" | "disk.clean" | "scan.inspect" => {
+            Duration::from_secs(120)
+        }
         _ => Duration::from_secs(30),
     }
 }
@@ -58,7 +65,7 @@ async fn call_raw(method: String, params: Value) -> Result<Value> {
             Err(anyhow!(resp.error.unwrap_or_else(|| "error".into())))
         };
     }
-    bail!("the service closed the connection")
+    bail!(CLOSED)
 }
 
 /// Servise bir istek gönderir. Yalnızca izin listesindeki yöntemler (abonelik hariç).
@@ -71,7 +78,7 @@ pub async fn call(method: &str, params: Value) -> Result<Value> {
         .spawn(async move {
             tokio::time::timeout(wait, call_raw(m, params))
                 .await
-                .map_err(|_| anyhow!("the service did not answer in time"))?
+                .map_err(|_| anyhow!(TIMEOUT))?
         })
         .await?
 }
@@ -165,6 +172,7 @@ async fn ensure_unit() -> Result<()> {
 
 /// `systemctl --user enable --now bosund`: servisi başlatır ve oturum açılışına ekler.
 pub async fn start_daemon() -> Result<()> {
+    let _ = run("systemctl", &["--user", "daemon-reload"]).await;
     ensure_unit().await?;
     let out = run(
         "systemctl",
@@ -334,5 +342,21 @@ mod tests {
         let s = redact("key sk-ant-abcdefghijklmnop and \"xai-1234567890abcdef\" ok");
         assert!(!s.contains("sk-ant-abc") && !s.contains("xai-123"));
         assert!(s.contains("ok"));
+    }
+
+    #[test]
+    fn timeout_for_matches_operation_duration() {
+        assert_eq!(timeout_for("plan.approve"), Duration::from_secs(600));
+        for m in [
+            "plan.create",
+            "disk.clean",
+            "scan.inspect",
+            "scan",
+            "usage",
+            "chat",
+        ] {
+            assert_eq!(timeout_for(m), Duration::from_secs(120), "{m}");
+        }
+        assert_eq!(timeout_for("hello"), Duration::from_secs(30));
     }
 }

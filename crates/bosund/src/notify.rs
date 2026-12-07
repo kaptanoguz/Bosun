@@ -61,8 +61,13 @@ fn send(f: &Finding) {
             &f.detail,
         ])
         .spawn();
-    if let Err(e) = res {
-        tracing::debug!("could not run notify-send: {e}");
+    match res {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => tracing::debug!("could not run notify-send: {e}"),
     }
 }
 
@@ -115,8 +120,13 @@ pub fn weekly_summary(reclaimable: u64, enabled: bool, lang: bosun_core::Lang) {
     let res = std::process::Command::new("notify-send")
         .args(["-a", "Bosun", "-i", "edit-clear", &title, &body])
         .spawn();
-    if let Err(e) = res {
-        tracing::debug!("could not run notify-send: {e}");
+    match res {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => tracing::debug!("could not run notify-send: {e}"),
     }
 }
 

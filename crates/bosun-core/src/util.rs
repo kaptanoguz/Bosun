@@ -1,8 +1,16 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use walkdir::WalkDir;
+
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// Bir dosya ya da dizinin diskteki toplam boyutu (sembolik bağlar takip edilmez).
 pub fn path_size(path: &Path) -> u64 {
+    path_size_with(path, &NEVER)
+}
+
+/// Aynı dosya sistemi içinde ve iptal bayrağına uyarak bir dosya ya da dizinin toplam boyutunu ölçer.
+pub fn path_size_with(path: &Path, cancel: &AtomicBool) -> u64 {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return 0;
     };
@@ -12,14 +20,25 @@ pub fn path_size(path: &Path) -> u64 {
     if !meta.is_dir() {
         return 0;
     }
-    WalkDir::new(path)
+    let mut total = 0u64;
+    for (n, entry) in WalkDir::new(path)
         .follow_links(false)
+        .same_file_system(true)
         .into_iter()
         .filter_map(Result::ok)
-        .filter_map(|e| e.metadata().ok())
-        .filter(|m| m.is_file())
-        .map(|m| m.len())
-        .sum()
+        .enumerate()
+    {
+        if n % 2048 == 0 && cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if let Ok(m) = entry.metadata() {
+            total += m.len();
+        }
+    }
+    total
 }
 
 /// Dile göre ondalık ayırıcıyla boyut: İngilizcede "1.4 GB", Türkçede "1,4 GB".

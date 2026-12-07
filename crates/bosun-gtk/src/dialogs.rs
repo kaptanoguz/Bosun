@@ -120,6 +120,8 @@ pub fn plan(plan: CleanupPlan) {
         .build();
     tv_.set_content(Some(&scroll));
 
+    let spinner = gtk::Spinner::new();
+    spinner.set_visible(false);
     let countdown = ui::dim_label("");
     countdown.add_css_class("caption");
     countdown.set_hexpand(true);
@@ -147,6 +149,7 @@ pub fn plan(plan: CleanupPlan) {
     actions.set_margin_bottom(12);
     actions.set_margin_start(24);
     actions.set_margin_end(24);
+    actions.append(&spinner);
     actions.append(&countdown);
     actions.append(&cancel);
     actions.append(&approve);
@@ -200,20 +203,35 @@ pub fn plan(plan: CleanupPlan) {
         });
     }
     {
-        let (dialog_, plan, done) = (dialog.clone(), plan.clone(), done.clone());
+        let (dialog_, plan, done, timer, spinner, countdown) = (
+            dialog.clone(),
+            plan.clone(),
+            done.clone(),
+            timer.clone(),
+            spinner.clone(),
+            countdown.clone(),
+        );
         approve.connect_clicked(move |btn| {
             // İşlem sürerken pencere kapatılamasın.
             btn.set_sensitive(false);
             cancel.set_sensitive(false);
             dialog_.set_can_close(false);
             error.set_visible(false);
-            let (dialog, plan, done, error, btn, cancel) = (
+            if let Some(id) = timer.take() {
+                id.remove();
+            }
+            spinner.set_visible(true);
+            spinner.start();
+            countdown.set_label(&t("plan.cleaning"));
+            let (dialog, plan, done, error, btn, cancel, spinner, countdown) = (
                 dialog_.clone(),
                 plan.clone(),
                 done.clone(),
                 error.clone(),
                 btn.clone(),
                 cancel.clone(),
+                spinner.clone(),
+                countdown.clone(),
             );
             glib::spawn_future_local(async move {
                 let r = client::get::<ExecutionReport>(
@@ -221,6 +239,8 @@ pub fn plan(plan: CleanupPlan) {
                     json!({ "plan_id": plan.id, "digest": plan.digest, "dry_run": false }),
                 )
                 .await;
+                spinner.stop();
+                spinner.set_visible(false);
                 dialog.set_can_close(true);
                 match r {
                     Ok(report) => {
@@ -233,6 +253,7 @@ pub fn plan(plan: CleanupPlan) {
                         app_ui().history.mark_dirty();
                     }
                     Err(e) => {
+                        countdown.set_label("");
                         error.set_label(&ui::error_text(&e));
                         error.set_visible(true);
                         btn.set_sensitive(true);

@@ -1,7 +1,7 @@
 //! Dosya sistemi gezme yardımcıları: çocuklar, filtreli yürüme, eskime.
 
 use super::{ScanItem, MAX_ITEMS};
-use crate::util::path_size;
+use crate::util::path_size_with;
 use chrono::{DateTime, Utc};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,26 +20,32 @@ pub(super) fn is_stale(meta: &std::fs::Metadata, days: u64) -> bool {
 }
 
 /// Bir kökün doğrudan çocuklarını (dosya ya da dizin) öğe olarak listeler.
-pub(super) fn children(root: &Path) -> Vec<ScanItem> {
+pub(super) fn children(root: &Path, cancel: &AtomicBool) -> Vec<ScanItem> {
     let Ok(rd) = std::fs::read_dir(root) else {
         return vec![];
     };
-    rd.filter_map(Result::ok)
-        .filter_map(|e| {
-            let meta = e.path().symlink_metadata().ok()?;
-            if meta.file_type().is_symlink() {
-                return None;
-            }
-            let path = e.path();
-            let bytes = path_size(&path);
-            Some(ScanItem {
+    let mut out = Vec::new();
+    for e in rd.filter_map(Result::ok) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let path = e.path();
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let bytes = path_size_with(&path, cancel);
+        if bytes > 0 {
+            out.push(ScanItem {
                 path,
                 bytes,
                 modified: modified(&meta),
-            })
-        })
-        .filter(|i| i.bytes > 0)
-        .collect()
+            });
+        }
+    }
+    out
 }
 
 /// Bir kök altındaki dosyaları filtreyle gezer.
@@ -53,6 +59,7 @@ pub(super) fn walk_files(
     let mut out = Vec::new();
     let walker = WalkDir::new(root)
         .follow_links(false)
+        .same_file_system(true)
         .max_depth(max_depth)
         .into_iter()
         .filter_entry(|e| !(e.file_type().is_dir() && e.depth() > 0 && skip_dir(e.path())));

@@ -114,9 +114,15 @@ async fn handle_conn(ctx: Ctx, stream: UnixStream) -> Result<()> {
         let ctx = ctx.clone();
         let tx = tx.clone();
         tokio::spawn(async move {
-            let resp = match dispatch(&ctx, &req).await {
-                Ok(v) => Response::ok(req.id, v),
-                Err(e) => Response::err(req.id, format!("{e:#}")),
+            let id = req.id;
+            let method = req.method.clone();
+            let resp = match tokio::spawn(async move { dispatch(&ctx, &req).await }).await {
+                Ok(Ok(v)) => Response::ok(id, v),
+                Ok(Err(e)) => Response::err(id, format!("{e:#}")),
+                Err(e) => {
+                    tracing::error!("request {method} failed unexpectedly: {e}");
+                    Response::err(id, "internal service error")
+                }
             };
             if let Ok(s) = serde_json::to_string(&resp) {
                 let _ = tx.send(s).await;

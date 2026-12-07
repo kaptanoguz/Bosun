@@ -4,6 +4,13 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/); versi
 
 ## [Unreleased]
 
+## [1.1.2] — 2026-12-07
+
+### Fixed
+- **Cleanup timeouts:** raised the client timeout for `plan.approve` (to 10 min) and scan-backed plan requests (`plan.create`, `disk.clean`, `scan.inspect` to 2 min), localized timeout/disconnect messages, and added a cleaning spinner/status in the plan dialog while stopping the expiry countdown.
+- **Service responsiveness:** invalidated the Disk usage cache lock-free before emitting `plan_executed` (preventing `plan.approve` from blocking on active folder measurements), moved `advice::collect` off the global state write lock, avoided double-scanning in `ensure_scan`, caught panics in RPC dispatch, and cached category roots per plan execution.
+- **Background scan speed:** switched `bosund.service` from `IOSchedulingClass=idle` to `best-effort` (priority 7) to avoid 15–40 minute I/O starvation on busy desktops, restricted all directory walks to the same filesystem (`same_file_system(true)`) with cancellation checks, logged slow scan categories (`>= 5 s`), and reaped `notify-send` child processes.
+
 ## [1.1.1] — 2026-11-13
 
 ### Fixed

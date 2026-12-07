@@ -532,9 +532,9 @@ async fn run_tool(
         }
         "get_cleanup_candidates" => {
             let scan = if input["refresh"].as_bool().unwrap_or(false) {
-                ctx.scan_now().await
+                ctx.scan_now().await?
             } else {
-                ctx.ensure_scan().await
+                ctx.ensure_scan().await?
             };
             Ok(json!({
                 "scanned_at": scan.ts,
@@ -570,7 +570,7 @@ async fn run_tool(
             if !ctx.state.read().await.cfg.share_file_paths {
                 bail!("file path sharing is disabled");
             }
-            let scan = ctx.ensure_scan().await;
+            let scan = ctx.ensure_scan().await?;
             let files = scan
                 .get(CategoryId::LargeFiles)
                 .map(|c| c.items.iter().take(20).map(|i| json!({"path": i.path, "size": human_bytes(i.bytes), "modified": i.modified})).collect::<Vec<_>>())
@@ -587,7 +587,7 @@ async fn run_tool(
             if cats.is_empty() {
                 bail!("choose at least one category");
             }
-            let scan = ctx.ensure_scan().await;
+            let scan = ctx.ensure_scan().await?;
             let sel = Selection {
                 categories: cats,
                 picked: vec![],

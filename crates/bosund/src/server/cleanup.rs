@@ -13,9 +13,9 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
     match method {
         "scan" => {
             let scan = if p["refresh"].as_bool().unwrap_or(false) {
-                ctx.scan_now().await
+                ctx.scan_now().await?
             } else {
-                ctx.ensure_scan().await
+                ctx.ensure_scan().await?
             };
             Ok(serde_json::to_value(
                 scan.trimmed(p["limit"].as_u64().unwrap_or(25) as usize),
@@ -30,7 +30,7 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
         "scan.inspect" => {
             // Yalnızca "tek tek seçin" kategorilerinde taramanın bulduğu klasörlere bakılabilir.
             let path = std::path::PathBuf::from(param_str(p, "path")?);
-            let scan = ctx.ensure_scan().await;
+            let scan = ctx.ensure_scan().await?;
             let allowed = scan
                 .categories
                 .iter()
@@ -47,7 +47,7 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
             let mut sel: Selection =
                 serde_json::from_value(p.clone()).context("invalid selection")?;
             sel.origin = "user".into();
-            let scan = ctx.ensure_scan().await;
+            let scan = ctx.ensure_scan().await?;
             let lang = ctx.state.read().await.cfg.language;
             let plan = CleanupPlan::create(&scan, &sel, lang);
             ctx.audit.append("plan_created", json!({"plan_id": plan.id, "origin": "user", "total_bytes": plan.total_bytes, "summary": plan.summary}));
@@ -89,7 +89,7 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
             let home = ctx.state.read().await.policy.home().to_path_buf();
             let path = bosun_core::usage::within_home(&wanted, &home)
                 .context("only folders inside your home folder can be cleaned here")?;
-            let scan = ctx.ensure_scan().await;
+            let scan = ctx.ensure_scan().await?;
             let lang = ctx.state.read().await.cfg.language;
             let plan = CleanupPlan::for_folder(&scan, &path, "user", lang);
             anyhow::ensure!(!plan.items.is_empty(), "nothing cleanable was found here");
@@ -142,11 +142,10 @@ async fn approve(ctx: &Ctx, p: &Value) -> Result<Value> {
         }),
     );
     if !dry_run {
+        // Silinenler disk kullanımı ekranında eski boyutlarıyla görünmesin; olaydan önce kilitsiz işaretle.
+        ctx.usage_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         ctx.emit("plan_executed", serde_json::to_value(&report)?);
-        // Silinenler disk kullanımı ekranında eski boyutlarıyla görünmesin.
-        if let Ok(mut u) = ctx.usage.lock() {
-            u.1.clear();
-        }
         ctx.rescan.notify_one();
     }
     Ok(serde_json::to_value(report)?)

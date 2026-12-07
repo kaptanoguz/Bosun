@@ -20,14 +20,16 @@ pub async fn handle(ctx: &Ctx, p: &Value) -> Result<Value> {
         .context("only folders inside your home folder can be measured")?;
     let refresh = p["refresh"].as_bool().unwrap_or(false);
     let cache = ctx.usage.clone();
+    let usage_gen = ctx.usage_gen.clone();
     let listing = tokio::task::spawn_blocking(move || {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        let (since, sizes) = &mut *guard;
-        if refresh || since.elapsed() > FRESH_FOR {
-            sizes.clear();
-            *since = Instant::now();
+        let current_gen = usage_gen.load(std::sync::atomic::Ordering::SeqCst);
+        if refresh || guard.generation != current_gen || guard.since.elapsed() > FRESH_FOR {
+            guard.sizes.clear();
+            guard.generation = current_gen;
+            guard.since = Instant::now();
         }
-        usage::list(&path, sizes)
+        usage::list(&path, &mut guard.sizes)
     })
     .await??;
     let mut listing = listing;

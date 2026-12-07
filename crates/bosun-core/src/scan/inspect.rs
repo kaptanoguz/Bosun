@@ -30,6 +30,7 @@ pub fn inspect(path: &Path, limit: usize) -> Inspection {
     let mut newest: Option<SystemTime> = None;
     for e in WalkDir::new(path)
         .follow_links(false)
+        .same_file_system(true)
         .into_iter()
         .filter_map(Result::ok)
         .take(200_000)

@@ -241,3 +241,43 @@ fn rescan_after_cleanup_is_fresh() {
     assert_eq!(user_cache(&c.call("scan", json!({"refresh": true}))), 0);
     assert!(d.home.join(".local/share/Trash/files").exists());
 }
+
+#[test]
+fn usage_cache_invalidates_after_cleanup() {
+    let d = start(|home| {
+        let t = home.join(".cache/thumbnails/normal");
+        std::fs::create_dir_all(&t).unwrap();
+        std::fs::write(t.join("big.png"), vec![1u8; 64 * 1024]).unwrap();
+    });
+    let mut c = Client::new(&d.sock);
+
+    let thumb_bytes = |v: &Value| -> u64 {
+        v["result"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "thumbnails")
+            .map_or(0, |e| e["bytes"].as_u64().unwrap_or(0))
+    };
+
+    // Önbelleği ~/.cache için ısıt.
+    let cache_dir = d.home.join(".cache");
+    let before = c.call("usage", json!({"path": cache_dir}));
+    assert_eq!(before["ok"], true, "{before}");
+    assert!(thumb_bytes(&before) >= 64 * 1024);
+
+    let scan = c.call("scan", json!({"refresh": true}));
+    assert_eq!(scan["ok"], true, "{scan}");
+    let plan = c.call("plan.create", json!({"categories": ["thumbnails"]}))["result"].clone();
+    let rep = c.call(
+        "plan.approve",
+        json!({"plan_id": plan["id"], "digest": plan["digest"]}),
+    );
+    assert_eq!(rep["ok"], true, "{rep}");
+    assert_eq!(rep["result"]["trashed"], 1);
+
+    // refresh: false olsa bile plan.approve sonrası önbellek geçersizlenmiş olmalı.
+    let after = c.call("usage", json!({"path": cache_dir, "refresh": false}));
+    assert_eq!(after["ok"], true, "{after}");
+    assert_eq!(thumb_bytes(&after), 0);
+}
