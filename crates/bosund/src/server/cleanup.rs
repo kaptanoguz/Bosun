@@ -142,7 +142,8 @@ async fn approve(ctx: &Ctx, p: &Value) -> Result<Value> {
         }),
     );
     if !dry_run {
-        // Silinenler disk kullanımı ekranında eski boyutlarıyla görünmesin; olaydan önce kilitsiz işaretle.
+        // Silinenler disk kullanımı ve yinelenen dosya ekranlarında eski haliyle kalmasın.
+        ctx.state.write().await.last_duplicates = None;
         ctx.usage_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         ctx.emit("plan_executed", serde_json::to_value(&report)?);

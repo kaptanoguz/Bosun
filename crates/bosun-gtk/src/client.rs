@@ -37,9 +37,9 @@ pub const CLOSED: &str = "DAEMON_CLOSED";
 fn timeout_for(method: &str) -> Duration {
     match method {
         "plan.approve" => Duration::from_secs(600),
-        "chat" | "scan" | "usage" | "plan.create" | "disk.clean" | "scan.inspect" => {
-            Duration::from_secs(120)
-        }
+        "duplicates.scan" => Duration::from_secs(300),
+        "chat" | "scan" | "usage" | "plan.create" | "disk.clean" | "scan.inspect"
+        | "duplicates.plan" => Duration::from_secs(120),
         _ => Duration::from_secs(30),
     }
 }
@@ -347,10 +347,12 @@ mod tests {
     #[test]
     fn timeout_for_matches_operation_duration() {
         assert_eq!(timeout_for("plan.approve"), Duration::from_secs(600));
+        assert_eq!(timeout_for("duplicates.scan"), Duration::from_secs(300));
         for m in [
             "plan.create",
             "disk.clean",
             "scan.inspect",
+            "duplicates.plan",
             "scan",
             "usage",
             "chat",

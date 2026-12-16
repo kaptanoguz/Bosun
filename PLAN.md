@@ -24,14 +24,14 @@ sistem dosyalarını (`/usr`, `/etc`, `/boot`, `/var/lib`) değiştirmek, paket 
 │  Bosun (GTK 4 + libadwaita)  │         │  bosund (Rust, systemd --user)         │
 │                              │  Unix   │                                       │
 │  Genel bakış · Temizlik      │ socket  │  Örnekleyici (5 sn) ── Halka tampon     │
-│  Onay · Sohbet · Geçmiş      │◀──────▶│  Tarayıcı (10 dk) ──── Temizlik adayları │
-│                              │ NDJSON  │  Kural motoru ──────── notify-send      │
-│  Yalnızca izin listesindeki  │         │  Claude ajanı (tool use, salt okuma)    │
-│  IPC yöntemleri              │         │  Plan deposu ─ Onay ─ Uygulayıcı        │
-└──────────────────────────────┘         │  Denetim günlüğü (JSONL)              │
-                                         └───────────────────────────────────────┘
+│  Disk · Yinelenen · Başlangıç│◀──────▶│  Tarayıcı (10 dk) ──── Temizlik adayları │
+│  Sohbet · Geçmiş · Ayarlar   │ NDJSON  │  Kural motoru · SMART ─ notify-send    │
+│                              │         │  Yapay zekâ ajanı (salt okuma araçlar)│
+│  Yalnızca izin listesindeki  │         │  Plan deposu ─ Onay ─ Uygulayıcı      │
+│  IPC yöntemleri + pkexec     │         │  Denetim günlüğü · Haftalık rapor     │
+└──────────────────────────────┘         └───────────────────────────────────────┘
                  bosun-core (ortak kütüphane): veri modelleri, toplayıcılar,
-                 temizlik kategorileri, güvenlik politikası, IPC protokolü
+                 temizlik kategorileri, çekirdek/SMART/yinelenen, politika, IPC
 ```
 
 ### Cargo workspace
@@ -40,26 +40,24 @@ sistem dosyalarını (`/usr`, `/etc`, `/boot`, `/var/lib`) değiştirmek, paket 
 bosun/
 ├── crates/
 │   ├── bosun-core/     # saf mantık, I/O soyut; test edilebilir
-│   │   ├── metrics.rs      # sysinfo ile CPU/RAM/swap/disk/sıcaklık/uptime
-│   │   ├── scan.rs         # temizlik kategorilerinin boyut taraması
+│   │   ├── metrics.rs      # sysinfo ile CPU/RAM/swap/disk/sıcaklık/pil/GPU/ağ
+│   │   ├── disk_health.rs  # udisksctl üzerinden rootsuz NVMe/ATA SMART sağlığı
+│   │   ├── duplicates.rs   # 3 aşamalı yinelenen dosya bulucu (boyut → kısmi → SHA-256)
+│   │   ├── kernels.rs      # kurulu Linux çekirdekleri ve /boot analizi (en az 2 koruma)
+│   │   ├── report.rs       # haftalık bakım raporu + Markdown özeti
+│   │   ├── scan/           # temizlik kategorilerinin boyut taraması
 │   │   ├── categories.rs   # kategori tanımları + güvenlik seviyeleri
 │   │   ├── policy.rs       # korumalı yollar, yol doğrulama
 │   │   ├── plan.rs         # CleanupPlan, onay belirteci, son kullanma
-│   │   ├── execute.rs      # planı uygulama (çöp kutusu / journal vacuum)
-│   │   ├── rules.rs        # eşik kuralları → Bulgu (Finding)
+│   │   ├── execute.rs      # planı uygulama (çöp kutusu / komut)
+│   │   ├── rules.rs        # eşik ve SMART kuralları → Bulgu (Finding)
 │   │   ├── advice.rs       # ayar önerileri (sysctl, journald, snap)
+│   │   ├── usage.rs        # ev klasörü disk kullanımı ölçümü
 │   │   └── ipc.rs          # istek/yanıt/olay tipleri
-│   └── bosund/         # daemon
-│       ├── main.rs         # tokio, socket dinleme, döngüler
-│       ├── state.rs        # paylaşılan durum (RwLock)
-│       ├── notify.rs       # notify-send, tekrarlama koruması
-│       ├── audit.rs        # ~/.local/state/bosun/audit.jsonl
-│       └── agent.rs        # Claude Messages API + tool-use döngüsü
-│   ├── bosun-helper/   # root yardımcısı (pkexec, sabit eylemler)
-│   └── bosun-gtk/      # masaüstü uygulaması (gtk-rs + libadwaita), locales/*.json
-├── packaging/
-│   ├── build-deb.sh    # .deb paketi
-│   └── bosund.service  # systemd kullanıcı servisi
+│   ├── bosund/         # daemon: tokio, socket sunucusu, agent, notify, audit
+│   ├── bosun-helper/   # root yardımcısı (pkexec, 13 sabit eylem)
+│   └── bosun-gtk/      # yerel GTK 4 + libadwaita uygulaması, locales/*.json
+├── packaging/          # .deb derleme betiği, polkit, systemd kullanıcı servisi
 └── PLAN.md
 ```
 
@@ -218,12 +216,13 @@ Bildirimler aynı bulgu için 6 saatte bir defadan fazla gönderilmez.
 - AppImage: uygulama ikilisi `--daemon` ile servis olur; birim dosyasını uygulama yazar.
 - Sürüm iş akışı: .deb + AppImage, SHA256SUMS, isteğe bağlı GPG imzası.
 
-### Faz 4 — Sonraki
-- Zamanlanmış bakım raporu (haftalık özet bildirimi)
-- Yinelenen dosya bulucu
-- Eski çekirdekler için ayrıntılı görünüm
-- Zamanlanmış bakım (haftalık rapor), yinelenen dosya bulucu, eski çekirdekler
-- .deb / AppImage paketleme, imzalı sürüm
+### Faz 4 — GTK 4 geçişi ve genişleme ✓
+- [x] Yerel GTK 4 + libadwaita masaüstü uygulaması (`bosun-gtk`), Disk kullanımı ve Başlangıç uygulamaları ekranları (1.0.0–1.1.2)
+- [x] Yinelenen dosya bulucu (`duplicates.rs`, en az bir kopyayı koruma zorunluluğu + çöp kutusu planı)
+- [x] Zamanlanmış bakım raporu (`report.rs`, haftalık özet + Markdown dışa aktarma)
+- [x] Kurulu Linux çekirdekleri ve `/boot` bakımı (`kernels.rs` + `bosun-helper remove-old-kernels`, en az 2 çekirdek koruma)
+- [x] AI asistanı güçlendirme (`get_disk_usage`, `get_failed_service_logs`, `get_audit_history`, `get_kernels`, Ayarlar'da bağlantı testi)
+- [x] Rootsuz NVMe/SATA SMART disk sağlığı (`disk_health.rs`), `/var/lib/systemd/coredump` temizliği (`clean-coredumps`) ve `bun`/`pnpm`/`deno`/`rustup` önbellekleri
 
 ## 10. Riskler
 

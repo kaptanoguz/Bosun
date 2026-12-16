@@ -210,6 +210,20 @@ impl CleanupPlan {
         Self::for_items(vec![item], origin, lang)
     }
 
+    /// Yinelenen dosya bulucudan seçilen kopyalar için plan. Yalnızca çöp kutusuna taşıma içerir.
+    pub fn for_duplicates(items: Vec<(PathBuf, u64)>, origin: &str, lang: Lang) -> Self {
+        let plan_items = items
+            .into_iter()
+            .map(|(path, bytes)| PlanItem {
+                category: CategoryId::DuplicateFile,
+                path,
+                bytes,
+                method: Method::Trash,
+            })
+            .collect();
+        Self::for_items(plan_items, origin, lang)
+    }
+
     /// Disk ekranında bir klasörün altındaki temizlenebilir öğeler için plan: taramanın
     /// çöpe taşınabilir, toplu seçilebilir kategorilerinden `under` altında kalanlar.
     pub fn for_folder(
@@ -435,5 +449,22 @@ mod tests {
             p.check_approval(&d, Utc::now()),
             Err(ApproveError::DigestMismatch)
         );
+    }
+
+    #[test]
+    fn duplicate_plan_uses_trash_and_validates_digest() {
+        let p = CleanupPlan::for_duplicates(
+            vec![("/h/a.bin".into(), 1024), ("/h/b.bin".into(), 2048)],
+            "user",
+            Lang::En,
+        );
+        assert!(!p.has_permanent);
+        assert_eq!(p.total_bytes, 3072);
+        assert_eq!(p.items.len(), 2);
+        assert_eq!(p.summary.len(), 1);
+        assert_eq!(p.summary[0].category, CategoryId::DuplicateFile);
+        assert_eq!(p.summary[0].items, 2);
+        let d = p.digest.clone();
+        assert_eq!(p.check_approval(&d, Utc::now()), Ok(()));
     }
 }

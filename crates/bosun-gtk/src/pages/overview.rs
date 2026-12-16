@@ -6,6 +6,7 @@ use crate::shell::{shell, Data};
 use crate::spark::Spark;
 use crate::ui;
 use adw::prelude::*;
+use bosun_core::disk_health::DriveHealthStatus;
 use bosun_core::metrics::Snapshot;
 use bosun_core::rules::Severity;
 use gtk::glib;
@@ -124,6 +125,8 @@ pub struct Overview {
     containers_list: gtk::ListBox,
     disks: adw::PreferencesGroup,
     disks_list: gtk::ListBox,
+    drive_health: adw::PreferencesGroup,
+    drive_health_list: gtk::ListBox,
     advice: gtk::ListBox,
 }
 
@@ -187,6 +190,12 @@ impl Overview {
         disks.add(&disks_list);
         content.append(&disks);
 
+        let drive_health = ui::group(&t("overview.driveHealth"), "");
+        let drive_health_list = ui::boxed_list();
+        drive_health.add(&drive_health_list);
+        drive_health.set_visible(false);
+        content.append(&drive_health);
+
         let advice_group = ui::group(&t("overview.advice"), &t("overview.adviceHint"));
         let advice = ui::boxed_list();
         advice_group.add(&advice);
@@ -215,6 +224,8 @@ impl Overview {
             containers_list,
             disks,
             disks_list,
+            drive_health,
+            drive_health_list,
             advice,
         });
         {
@@ -237,6 +248,7 @@ impl Overview {
         self.update_metrics();
         self.update_findings();
         self.update_containers();
+        self.update_drives();
     }
 
     pub fn update_subtitle(&self) {
@@ -514,6 +526,39 @@ impl Overview {
             v.set_width_chars(5);
             r.add_suffix(&v);
             self.disks_list.append(&r);
+        }
+    }
+
+    pub fn update_drives(&self) {
+        let s = shell();
+        let d = s.data.borrow();
+        ui::clear_list(&self.drive_health_list);
+        self.drive_health.set_visible(!d.drives.is_empty());
+        for drv in &d.drives {
+            let mut sub = vec![format!("{} · {}", drv.kind, i18n::bytes(drv.size_bytes))];
+            if let Some(h) = drv.power_on_hours {
+                sub.push(tv("overview.powerOnHours", &[("h", h.into())]));
+            }
+            if let Some(b) = drv.bad_sectors.filter(|&n| n > 0) {
+                sub.push(tv("overview.badSectors", &[("n", b.into())]));
+            }
+            if let Some(w) = &drv.warning {
+                sub.push(w.clone());
+            }
+            let r = ui::row(&drv.model, &sub.join(" · "));
+            if let Some(temp) = drv.temp_c {
+                let tl = ui::value(&format!("{temp:.0} °C"));
+                tl.add_css_class("dim-label");
+                r.add_suffix(&tl);
+            }
+            let (lbl, cls) = match drv.status {
+                DriveHealthStatus::Healthy => (t("overview.driveHealthy"), "success"),
+                DriveHealthStatus::Warning => (t("overview.driveWarning"), "warning"),
+                DriveHealthStatus::Critical => (t("overview.driveCritical"), "error"),
+                DriveHealthStatus::Unknown => (t("overview.driveUnknown"), "dim-label"),
+            };
+            r.add_suffix(&ui::tag(&lbl, cls));
+            self.drive_health_list.append(&r);
         }
     }
 

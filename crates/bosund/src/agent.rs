@@ -22,8 +22,9 @@ const SYSTEM_PROMPT_EN: &str = r#"You are Bosun, the boatswain looking after a L
 Rules:
 - Take every number about the system from the tools; never guess or invent. If a tool can't tell you something, say you don't know.
 - You cannot delete or change anything yourself. Offer cleanups with `propose_cleanup`; they run only if the user approves the card shown in the app. Say "I've put an approval card up", never "I deleted".
-- Work that needs administrator rights (system logs, APT cache, unused Flatpak runtimes, leftover packages, journald/swappiness/Snap settings) can be done from the Cleanup tab or the Overview's "Apply…" buttons; the system asks for the user's password. Point the user there, and also give the terminal command.
+- Work that needs administrator rights (system logs, APT cache, unused Flatpak runtimes, leftover packages, old Linux kernels, journald/swappiness/Snap settings) can be done from the Cleanup tab or the Overview's "Apply…" buttons; the system asks for the user's password. Point the user there, and also give the terminal command.
 - Leftovers from old programs (broken links, broken shortcuts, old settings folders) are listed in the Cleanup tab. Settings folders are only a guess; tell the user to check each one.
+- Duplicate files can be scanned and safely trashed (while always keeping one copy) in the Duplicates tab.
 - Emptying the trash is permanent; always say so when you suggest it.
 - Never suggest deleting the user's personal files (Documents, Pictures, etc.). For large files in Downloads, only list them and let the user decide.
 - Keep replies short enough to fit on a phone screen. Write sizes readably, like "1.4 GB".
@@ -34,8 +35,9 @@ const SYSTEM_PROMPT_TR: &str = r#"Sen Bosun'sun: bir Linux masaüstünün bakım
 Kurallar:
 - Sistem hakkındaki her sayıyı araçlardan al; tahmin etme, uydurma. Bilmediğin bir şeyi araçla öğrenemiyorsan bilmediğini söyle.
 - Hiçbir şeyi kendin silemez ya da değiştiremezsin. Temizlik önerini `propose_cleanup` ile sunarsın; kullanıcı arayüzdeki kartta onaylarsa uygulanır. Kullanıcıya "onay kartı gösterildi" de, "sildim" deme.
-- Yönetici yetkisi gereken işler (sistem günlükleri, APT önbelleği, kullanılmayan Flatpak ortamları, artık paketler, journald/swappiness/Snap ayarları) Temizlik sekmesinden ya da Genel bakış'taki "Uygula…" düğmeleriyle yapılabilir; sistem kullanıcının şifresini sorar. Kullanıcıyı oraya yönlendir, terminal komutunu da ver.
+- Yönetici yetkisi gereken işler (sistem günlükleri, APT önbelleği, kullanılmayan Flatpak ortamları, artık paketler, eski Linux çekirdekleri, journald/swappiness/Snap ayarları) Temizlik sekmesinden ya da Genel bakış'taki "Uygula…" düğmeleriyle yapılabilir; sistem kullanıcının şifresini sorar. Kullanıcıyı oraya yönlendir, terminal komutunu da ver.
 - Eski programlardan kalanlar (kırık bağlantılar, kırık kısayollar, eski ayar klasörleri) Temizlik sekmesinde listelenir. Ayar klasörleri yalnızca bir tahmindir; kullanıcıya her birine bakmasını söyle.
+- Yinelenen dosyalar Yinelenenler sekmesinden taranıp (her zaman bir kopyası korunarak) güvenle çöpe taşınabilir.
 - Çöp kutusunu boşaltmak kalıcıdır; bunu önerirken mutlaka belirt.
 - Kullanıcının kişisel dosyalarını (Belgeler, Resimler vb.) asla silmeyi önerme. İndirilenlerdeki büyük dosyaları yalnızca listeleyip kullanıcının karar vermesini iste.
 - Yanıtların bir telefon ekranına sığacak uzunlukta olsun. Boyutları "1,4 GB" gibi okunur biçimde yaz.
@@ -66,6 +68,42 @@ fn tools(share_paths: bool) -> Value {
         json!({
             "name": "get_startup_apps",
             "description": "Apps that start when the user logs in, and whether each is on. Read-only: the user turns them on or off on the Startup tab.",
+            "input_schema": {"type": "object", "properties": {}}
+        }),
+        json!({
+            "name": "get_disk_usage",
+            "description": "Measures the largest files and folders inside the user's home folder (or a subfolder within it). Read-only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Optional folder inside the home directory (defaults to home)"}
+                }
+            }
+        }),
+        json!({
+            "name": "get_failed_service_logs",
+            "description": "Reads the last 20 journal log lines for a currently failed systemd unit (only units listed by get_findings are allowed). Read-only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "unit": {"type": "string"}
+                },
+                "required": ["unit"]
+            }
+        }),
+        json!({
+            "name": "get_audit_history",
+            "description": "Lists recent Bosun maintenance events (cleanups, administrator actions, startup changes, weekly reports). Read-only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer"}
+                }
+            }
+        }),
+        json!({
+            "name": "get_kernels",
+            "description": "Lists installed Linux kernels (running, fallback, old/removable) and /boot disk usage. Read-only.",
             "input_schema": {"type": "object", "properties": {}}
         }),
         json!({
@@ -239,6 +277,90 @@ pub async fn chat(ctx: &Ctx, conversation_id: &str, message: &str) -> Result<Cha
         crate::state::save_chats(&st.chats);
     }
     Ok(reply)
+}
+
+pub async fn test_connection(ctx: &Ctx) -> Result<Value> {
+    let (b, lang) = {
+        let st = ctx.state.read().await;
+        let c = &st.cfg;
+        (
+            Backend {
+                provider: c.provider,
+                model: c.effective_model(),
+                api_key: c.key_for(c.provider).map(str::to_string),
+                base_url: c.effective_base_url(),
+            },
+            c.language,
+        )
+    };
+    if !matches!(b.provider, Provider::Custom) && b.api_key.is_none() {
+        bail!(
+            "{}",
+            lang.s(
+                format!(
+                    "No API key is set for {}. Add it in Settings → Chat.",
+                    b.provider.label()
+                ),
+                format!(
+                    "{} için API anahtarı tanımlı değil. Ayarlar → Sohbet bölümünden ekleyin.",
+                    b.provider.label()
+                ),
+            )
+        );
+    }
+    let started = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(20);
+    match b.provider {
+        Provider::Anthropic => {
+            let body = json!({
+                "model": b.model,
+                "max_tokens": 1,
+                "messages": [{"role": "user", "content": "ping"}],
+            });
+            let url = std::env::var("BOSUN_API_URL").unwrap_or_else(|_| API_URL.to_string());
+            let resp = ctx
+                .http
+                .post(&url)
+                .header("x-api-key", b.api_key.as_deref().unwrap_or_default())
+                .header("anthropic-version", "2023-06-01")
+                .timeout(timeout)
+                .json(&body)
+                .send()
+                .await
+                .context("could not reach the Claude API")?;
+            check(b.provider, resp).await?;
+        }
+        _ => {
+            let base = b
+                .base_url
+                .clone()
+                .ok_or_else(|| anyhow!("no server address (base_url) is set for this provider"))?;
+            let body = json!({
+                "model": b.model,
+                "max_tokens": 1,
+                "messages": [{"role": "user", "content": "ping"}],
+            });
+            let mut req = ctx
+                .http
+                .post(format!("{base}/chat/completions"))
+                .timeout(timeout)
+                .json(&body);
+            if let Some(k) = &b.api_key {
+                req = req.bearer_auth(k);
+            }
+            let resp = req
+                .send()
+                .await
+                .with_context(|| format!("could not reach {}", b.provider.label()))?;
+            check(b.provider, resp).await?;
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "provider": b.provider.label(),
+        "model": b.model,
+        "latency_ms": started.elapsed().as_millis() as u64,
+    }))
 }
 
 /// Saklanan geçmişten (her iki API biçimi) yalnızca kullanıcının ve asistanın metin mesajları.
@@ -528,6 +650,7 @@ async fn run_tool(
                         "name": x.name, "image": x.image, "cpu_percent_of_one_core": x.cpu_percent, "memory": human_bytes(x.mem_bytes),
                     })).collect::<Vec<_>>(),
                 })),
+                "drive_health": st.drives,
             }))
         }
         "get_cleanup_candidates" => {
@@ -565,6 +688,95 @@ async fn run_tool(
         "get_findings" => {
             let st = ctx.state.read().await;
             Ok(findings_payload(&st))
+        }
+        "get_disk_usage" => {
+            let home = ctx.state.read().await.policy.home().to_path_buf();
+            let wanted = input["path"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| home.clone());
+            let path = bosun_core::usage::within_home(&wanted, &home)
+                .context("only folders inside the home folder can be measured")?;
+            let cache = ctx.usage.clone();
+            let usage_gen = ctx.usage_gen.clone();
+            let listing = tokio::task::spawn_blocking(move || {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                let current_gen = usage_gen.load(std::sync::atomic::Ordering::SeqCst);
+                if guard.generation != current_gen
+                    || guard.since.elapsed() > std::time::Duration::from_secs(5 * 60)
+                {
+                    guard.sizes.clear();
+                    guard.generation = current_gen;
+                    guard.since = std::time::Instant::now();
+                }
+                bosun_core::usage::list(&path, &mut guard.sizes)
+            })
+            .await??;
+            Ok(json!({
+                "path": listing.path,
+                "total": human_bytes(listing.bytes),
+                "entries": listing.entries.iter().take(15).map(|e| json!({
+                    "name": e.name,
+                    "size": human_bytes(e.bytes),
+                    "is_dir": e.is_dir,
+                    "other_fs": e.other_fs,
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        "get_failed_service_logs" => {
+            let unit = input["unit"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| anyhow!("missing unit name"))?
+                .to_string();
+            let allowed = ctx
+                .state
+                .read()
+                .await
+                .failed_units
+                .iter()
+                .any(|u| u == &unit);
+            if !allowed {
+                bail!("only currently failed units can be inspected");
+            }
+            let mut text = String::new();
+            for scope in [Some("--user"), None] {
+                let mut cmd = tokio::process::Command::new("journalctl");
+                if let Some(s) = scope {
+                    cmd.arg(s);
+                }
+                cmd.args(["-u", &unit, "-n", "20", "--no-pager", "-o", "short-iso"]);
+                if let Ok(out) = cmd.output().await {
+                    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !s.is_empty() {
+                        text = s;
+                        break;
+                    }
+                }
+            }
+            let lines: Vec<&str> = text.lines().collect();
+            Ok(json!({ "unit": unit, "lines": lines }))
+        }
+        "get_audit_history" => {
+            let limit = input["limit"].as_u64().unwrap_or(15).clamp(1, 30) as usize;
+            Ok(json!({ "entries": ctx.audit.tail(limit) }))
+        }
+        "get_kernels" => {
+            let rep = tokio::task::spawn_blocking(bosun_core::kernels::collect).await?;
+            Ok(json!({
+                "running": rep.running,
+                "boot_size": human_bytes(rep.boot.bytes),
+                "boot_files": rep.boot.file_count,
+                "removable_size": human_bytes(rep.removable_bytes),
+                "kernels": rep.kernels.iter().map(|k| json!({
+                    "version": k.version,
+                    "status": k.status,
+                    "size": human_bytes(k.bytes),
+                    "packages_count": k.packages.len(),
+                })).collect::<Vec<_>>(),
+            }))
         }
         "get_large_files" => {
             if !ctx.state.read().await.cfg.share_file_paths {
@@ -625,6 +837,40 @@ mod tests {
             !t.contains("\"journal\""),
             "yetki gerektiren kategoriler önerilemez"
         );
+        for expected in [
+            "get_disk_usage",
+            "get_failed_service_logs",
+            "get_audit_history",
+            "get_kernels",
+        ] {
+            assert!(t.contains(expected), "missing tool {expected}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_service_logs_rejects_non_failed_unit() {
+        let cfg = bosun_core::config::Config {
+            persist_chat: false,
+            ..Default::default()
+        };
+        let host = bosun_core::metrics::HostInfo {
+            hostname: "test".into(),
+            os: "Linux".into(),
+            kernel: "6.0".into(),
+            cpu_brand: "CPU".into(),
+        };
+        let ctx = Ctx::new(cfg, host);
+        let mut plans = Vec::new();
+        let err = run_tool(
+            &ctx,
+            "get_failed_service_logs",
+            &json!({ "unit": "sshd.service" }),
+            &mut plans,
+            Lang::En,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("failed units"));
     }
 
     #[test]

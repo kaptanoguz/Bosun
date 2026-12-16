@@ -3,13 +3,15 @@
 
 use crate::client;
 use crate::i18n::{self, t, tv};
+use crate::shell::shell;
 use crate::ui;
 use adw::prelude::*;
+use bosun_core::report::MaintenanceReport;
 use chrono::{DateTime, Utc};
 use gtk::glib;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -200,6 +202,24 @@ fn other_row(e: &AuditEntry) -> Row {
                 dim: false,
             }
         }
+        "weekly_report" => {
+            let warn = d["active_warnings"].as_u64().unwrap_or(0)
+                + d["failed_units_count"].as_u64().unwrap_or(0);
+            Row {
+                ts: e.ts,
+                title: t("history.weeklyReport"),
+                detail: tv(
+                    "history.weeklyDetail",
+                    &[
+                        ("reclaimable", bytes_of(&d["reclaimable_bytes"]).into()),
+                        ("freed", bytes_of(&d["freed_in_period_bytes"]).into()),
+                        ("warnings", warn.into()),
+                    ],
+                ),
+                lamp: if warn > 0 { Lamp::Warning } else { Lamp::Info },
+                dim: false,
+            }
+        }
         _ => Row {
             ts: e.ts,
             title: e.kind.clone(),
@@ -240,7 +260,10 @@ pub fn to_rows(entries: &[AuditEntry]) -> Vec<Row> {
 
 pub struct History {
     root: gtk::Box,
+    report_box: gtk::Box,
     list: gtk::Box,
+    last_markdown: RefCell<String>,
+    generating: Cell<bool>,
     dirty: Cell<bool>,
     visible: Cell<bool>,
 }
@@ -249,13 +272,18 @@ impl History {
     pub fn new() -> Rc<History> {
         let (scroll, content) = ui::page(760);
         content.append(&ui::dim_label(&t("history.intro")));
+        let report_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&report_box);
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&list);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&scroll);
         let page = Rc::new(History {
             root,
+            report_box,
             list,
+            last_markdown: RefCell::new(String::new()),
+            generating: Cell::new(false),
             dirty: Cell::new(true),
             visible: Cell::new(false),
         });
@@ -295,14 +323,26 @@ impl History {
         }
         let p = self.clone();
         glib::spawn_future_local(async move {
-            let entries: Vec<AuditEntry> =
-                match client::call("history", json!({ "limit": 100 })).await {
-                    Ok(v) => serde_json::from_value(v["entries"].clone()).unwrap_or_default(),
-                    Err(_) => {
-                        p.dirty.set(true);
-                        vec![]
-                    }
-                };
+            let (rep_res, hist_res) = (
+                client::call("report.latest", Value::Null).await,
+                client::call("history", json!({ "limit": 100 })).await,
+            );
+            if let Ok(v) = rep_res {
+                let report: Option<MaintenanceReport> =
+                    serde_json::from_value(v["report"].clone()).ok();
+                let md = v["markdown"].as_str().unwrap_or("").to_string();
+                p.render_report(report.as_ref(), md);
+            } else {
+                p.render_report(None, String::new());
+            }
+
+            let entries: Vec<AuditEntry> = match hist_res {
+                Ok(v) => serde_json::from_value(v["entries"].clone()).unwrap_or_default(),
+                Err(_) => {
+                    p.dirty.set(true);
+                    vec![]
+                }
+            };
             ui::clear_box(&p.list);
             let rows = to_rows(&entries);
             if rows.is_empty() {
@@ -335,6 +375,172 @@ impl History {
                 list.append(&row);
             }
             p.list.append(&list);
+        });
+    }
+
+    fn render_report(self: &Rc<Self>, report: Option<&MaintenanceReport>, markdown: String) {
+        *self.last_markdown.borrow_mut() = markdown;
+        ui::clear_box(&self.report_box);
+
+        let desc = report
+            .map(|r| {
+                tv(
+                    "report.generated",
+                    &[
+                        ("when", i18n::clock(r.generated_at).into()),
+                        ("days", r.period_days.into()),
+                    ],
+                )
+            })
+            .unwrap_or_default();
+        let pg = ui::group(&t("report.title"), &desc);
+
+        let header_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let copy_btn = ui::button(&t("report.copy"));
+        copy_btn.add_css_class("flat");
+        copy_btn.set_sensitive(report.is_some() && !self.last_markdown.borrow().is_empty());
+        {
+            let p = Rc::downgrade(self);
+            copy_btn.connect_clicked(move |btn| {
+                if let Some(p) = p.upgrade() {
+                    let md = p.last_markdown.borrow();
+                    if !md.is_empty() {
+                        btn.clipboard().set_text(&md);
+                        shell().toast(&t("copied"));
+                    }
+                }
+            });
+        }
+        let gen_btn = ui::button(&t(if self.generating.get() {
+            "report.generating"
+        } else {
+            "report.generate"
+        }));
+        gen_btn.set_sensitive(!self.generating.get());
+        {
+            let p = Rc::downgrade(self);
+            gen_btn.connect_clicked(move |_| {
+                if let Some(p) = p.upgrade() {
+                    p.generate_report();
+                }
+            });
+        }
+        header_actions.append(&copy_btn);
+        header_actions.append(&gen_btn);
+        pg.set_header_suffix(Some(&header_actions));
+
+        let Some(r) = report else {
+            pg.add(&ui::row(&t("report.empty"), &t("report.emptyHint")));
+            self.report_box.append(&pg);
+            return;
+        };
+
+        let freed_row = ui::row(
+            &tv(
+                "report.freedTitle",
+                &[("size", i18n::bytes(r.freed_in_period_bytes).into())],
+            ),
+            &tv(
+                "report.freedSub",
+                &[
+                    ("n", r.cleanups_in_period.into()),
+                    ("days", r.period_days.into()),
+                ],
+            ),
+        );
+        let freed_icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+        freed_icon.add_css_class("success");
+        freed_row.add_prefix(&freed_icon);
+        pg.add(&freed_row);
+
+        let top_sub = if r.top_categories.is_empty() {
+            t("report.allClean")
+        } else {
+            r.top_categories
+                .iter()
+                .map(|c| format!("{} ({})", c.title, i18n::bytes(c.bytes)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let reclaim_row = ui::row(
+            &tv(
+                "report.reclaimableTitle",
+                &[("size", i18n::bytes(r.reclaimable_bytes).into())],
+            ),
+            &top_sub,
+        );
+        reclaim_row.set_subtitle_lines(2);
+        let reclaim_icon = gtk::Image::from_icon_name("edit-clear-all-symbolic");
+        reclaim_icon.add_css_class(if r.reclaimable_bytes > 0 {
+            "accent"
+        } else {
+            "dim-label"
+        });
+        reclaim_row.add_prefix(&reclaim_icon);
+        if r.reclaimable_bytes > 0 {
+            let review = ui::button(&t("report.review"));
+            review.add_css_class("flat");
+            review.connect_clicked(|_| shell().select("cleanup"));
+            reclaim_row.add_suffix(&review);
+        }
+        pg.add(&reclaim_row);
+
+        let mut health_parts = Vec::new();
+        if let (Some(pct), Some(free)) = (r.root_disk_percent, r.root_disk_free_bytes) {
+            health_parts.push(tv(
+                "report.disk",
+                &[
+                    ("pct", i18n::percent(f64::from(pct)).into()),
+                    ("free", i18n::bytes(free).into()),
+                ],
+            ));
+        }
+        if r.active_warnings > 0 {
+            health_parts.push(tv("report.warnings", &[("n", r.active_warnings.into())]));
+        }
+        if r.failed_units_count > 0 {
+            health_parts.push(tv("report.failed", &[("n", r.failed_units_count.into())]));
+        }
+        if !r.growing_apps.is_empty() {
+            health_parts.push(tv("report.growing", &[("n", r.growing_apps.len().into())]));
+        }
+        let health_sub = if health_parts.is_empty() {
+            t("report.healthOk")
+        } else {
+            health_parts.join(" · ")
+        };
+        let warn_state = r.active_warnings > 0 || r.failed_units_count > 0;
+        let health_row = ui::row(&t("report.healthTitle"), &health_sub);
+        let health_icon = gtk::Image::from_icon_name(if warn_state {
+            "dialog-warning-symbolic"
+        } else {
+            "computer-symbolic"
+        });
+        health_icon.add_css_class(if warn_state { "warning" } else { "success" });
+        health_row.add_prefix(&health_icon);
+        pg.add(&health_row);
+
+        self.report_box.append(&pg);
+    }
+
+    fn generate_report(self: &Rc<Self>) {
+        if self.generating.replace(true) {
+            return;
+        }
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            let res = client::call("report.generate", json!({ "period_days": 7 })).await;
+            p.generating.set(false);
+            match res {
+                Ok(v) => {
+                    let report: Option<MaintenanceReport> =
+                        serde_json::from_value(v["report"].clone()).ok();
+                    let md = v["markdown"].as_str().unwrap_or("").to_string();
+                    p.render_report(report.as_ref(), md);
+                    shell().toast(&t("report.updated"));
+                }
+                Err(e) => shell().toast(&ui::error_text(&e)),
+            }
         });
     }
 }
@@ -391,5 +597,22 @@ mod tests {
         )]);
         assert_eq!(rows[0].lamp, Lamp::Warning);
         assert_eq!(rows[0].detail, "denied");
+    }
+
+    #[test]
+    fn weekly_report_entry_renders() {
+        crate::i18n::set_lang(bosun_core::Lang::En);
+        let rows = to_rows(&[e(
+            "weekly_report",
+            json!({
+                "reclaimable_bytes": 2048,
+                "freed_in_period_bytes": 1024,
+                "active_warnings": 1,
+                "failed_units_count": 0
+            }),
+        )]);
+        assert_eq!(rows[0].title, "Weekly maintenance report");
+        assert_eq!(rows[0].lamp, Lamp::Warning);
+        assert!(rows[0].detail.contains("2.0 KB"));
     }
 }

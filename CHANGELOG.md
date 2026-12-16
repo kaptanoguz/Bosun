@@ -4,6 +4,20 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/); versi
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-16
+
+### Added
+- **Duplicate file finder:** new *Duplicates* tab that scans folders inside your home directory using a 3-stage pipeline (size grouping, first/last 4 KB SHA-256 pre-hash, and full SHA-256 verification) with hardlink deduplication, cancellation support, a server-side guard that always keeps at least one copy per group, and trash-only cleanup through the standard plan approval flow.
+- **Scheduled maintenance report:** weekly system maintenance summaries persisted locally (`~/.local/state/bosun/last-report.json`), logged in the audit history, surfaced via desktop notifications, and viewable in a new *History* card with *Generate now*, *Copy Markdown*, and *Review cleanup* actions.
+- **Old Linux kernels & `/boot` maintenance:** new *Linux kernels & `/boot`* panel in *Cleanup* listing installed kernel packages and `/boot` usage, plus an administrator-approved `remove-old-kernels` action in `bosun-helper` that always protects the running kernel and the two newest installed kernels.
+- **Drive health (SMART) monitoring:** non-root NVMe and SATA/ATA SMART health telemetry via `udisksctl dump`, displayed in an *Overview* card, surfaced in health findings when a drive reports warnings/critical issues, and included in the assistant's system snapshot.
+- **System crash dumps cleanup:** new *Crash dumps* category scanning `/var/lib/systemd/coredump` with a safe `clean-coredumps` action in `bosun-helper` that removes only regular files directly inside the coredump directory.
+- **AI assistant diagnostic tools & connection test:** added read-only tools for the local/cloud assistant (`get_disk_usage`, `get_failed_service_logs` scoped to currently failed units, `get_audit_history`, and `get_kernels`), plus a **Test** button in *Settings → Chat* (`chat.test`) to verify model connectivity.
+
+### Changed
+- **Developer caches:** expanded the *Developer caches* category to cover Bun (`~/.bun/install/cache`), pnpm (`~/.cache/pnpm`, `~/.local/share/pnpm/store`), Deno (`~/.cache/deno`), and rustup downloads (`~/.rustup/downloads`).
+- **Project plan:** updated `PLAN.md` to reflect the GTK 4 + libadwaita UI architecture and completed Phase 4 milestones.
+
 ## [1.1.2] — 2026-12-07
 
 ### Fixed

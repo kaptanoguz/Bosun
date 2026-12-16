@@ -117,8 +117,12 @@ pub fn weekly_summary(reclaimable: u64, enabled: bool, lang: bosun_core::Lang) {
         "Caches and temporary files. Open Bosun to review them; nothing is removed until you approve.",
         "Önbellekler ve geçici dosyalar. Gözden geçirmek için Bosun'u açın; siz onaylamadan hiçbir şey silinmez.",
     );
+    send_raw("edit-clear", &title, &body);
+}
+
+fn send_raw(icon: &str, title: &str, body: &str) {
     let res = std::process::Command::new("notify-send")
-        .args(["-a", "Bosun", "-i", "edit-clear", &title, &body])
+        .args(["-a", "Bosun", "-i", icon, title, body])
         .spawn();
     match res {
         Ok(mut child) => {
@@ -128,6 +132,64 @@ pub fn weekly_summary(reclaimable: u64, enabled: bool, lang: bosun_core::Lang) {
         }
         Err(e) => tracing::debug!("could not run notify-send: {e}"),
     }
+}
+
+pub fn report_path() -> std::path::PathBuf {
+    crate::audit::dirs_state().join("bosun/last-report.json")
+}
+
+pub fn load_report() -> Option<bosun_core::report::MaintenanceReport> {
+    std::fs::read_to_string(report_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+pub fn save_report(report: &bosun_core::report::MaintenanceReport) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = report_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    let ok = serde_json::to_vec(report)
+        .ok()
+        .and_then(|data| std::fs::write(&tmp, data).ok())
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).ok())
+        .and_then(|_| std::fs::rename(&tmp, &path).ok());
+    if ok.is_none() {
+        tracing::warn!("could not save maintenance report");
+    }
+}
+
+/// Haftalık saat doldu mu? İlk çalıştırmada saati başlatır ve `false` döndürür.
+pub fn check_weekly_clock(now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(last) = last_summary() else {
+        if let Some(dir) = summary_path().parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(summary_path(), now.to_rfc3339());
+        return false;
+    };
+    now - last >= SUMMARY_EVERY
+}
+
+pub fn record_weekly_sent(now: chrono::DateTime<chrono::Utc>) {
+    if let Some(dir) = summary_path().parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(summary_path(), now.to_rfc3339());
+}
+
+pub fn send_weekly_report(
+    report: &bosun_core::report::MaintenanceReport,
+    enabled: bool,
+    lang: bosun_core::Lang,
+) {
+    if !enabled {
+        return;
+    }
+    let (title, body) = report.notification_summary(lang);
+    send_raw("edit-clear", &title, &body);
 }
 
 #[cfg(test)]

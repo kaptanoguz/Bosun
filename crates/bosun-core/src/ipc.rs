@@ -21,6 +21,7 @@ pub const METHODS: &[&str] = &[
     "chat.history",
     "chat.reset",
     "chat.clear",
+    "chat.test",
     "settings.get",
     "settings.set",
     "admin.info",
@@ -33,8 +34,15 @@ pub const METHODS: &[&str] = &[
     "startup.list",
     "startup.set",
     "usage",
+    "disk.health",
     "disk.plan",
     "disk.clean",
+    "duplicates.scan",
+    "duplicates.cancel",
+    "duplicates.plan",
+    "report.latest",
+    "report.generate",
+    "kernels.list",
     "subscribe",
 ];
 

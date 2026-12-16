@@ -8,12 +8,14 @@
 //!   `/etc/sysctl.d` altındadır; geri alma eylemleri yalnızca bu dosyaları siler.
 //! - Sonucu stdout'a tek satır JSON olarak yazar.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 const JOURNALD_DROPIN: &str = "/etc/systemd/journald.conf.d/60-bosun.conf";
 const SYSCTL_DROPIN: &str = "/etc/sysctl.d/60-bosun-swappiness.conf";
 const APT_ARCHIVES: &str = "/var/cache/apt/archives";
+const COREDUMP_DIR: &str = "/var/lib/systemd/coredump";
 /// journald hedef boyutu; bosun-core'daki `admin::JOURNAL_TARGET` ile aynı olmalı (testte denetlenir).
 const JOURNAL_TARGET: &str = "500M";
 
@@ -30,10 +32,12 @@ pub enum Action {
     FlatpakUnused,
     AptAutoremove,
     PurgeResidual,
+    RemoveOldKernels,
+    CleanCoredumps,
 }
 
 impl Action {
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 13] = [
         Action::JournalVacuum,
         Action::AptClean,
         Action::JournaldLimit,
@@ -45,6 +49,8 @@ impl Action {
         Action::FlatpakUnused,
         Action::AptAutoremove,
         Action::PurgeResidual,
+        Action::RemoveOldKernels,
+        Action::CleanCoredumps,
     ];
 
     pub fn id(self) -> &'static str {
@@ -60,6 +66,8 @@ impl Action {
             Action::FlatpakUnused => "flatpak-unused",
             Action::AptAutoremove => "apt-autoremove",
             Action::PurgeResidual => "purge-residual",
+            Action::RemoveOldKernels => "remove-old-kernels",
+            Action::CleanCoredumps => "clean-coredumps",
         }
     }
 
@@ -317,7 +325,183 @@ fn perform(action: Action) -> Result<Outcome, String> {
                 freed_bytes: 0,
             })
         }
+        Action::RemoveOldKernels => {
+            let uname = run("/usr/bin/uname", &["-r"])?;
+            let dpkg = run(
+                "/usr/bin/dpkg-query",
+                &[
+                    "-W",
+                    "-f=${Status}\t${Package}\t${Installed-Size}\n",
+                    "linux-image-*",
+                    "linux-headers-*",
+                    "linux-modules-*",
+                    "linux-tools-*",
+                    "linux-cloud-tools-*",
+                ],
+            )?;
+            let (packages, freed_bytes) = removable_kernel_packages(Some(uname.trim()), &dpkg);
+            if packages.is_empty() {
+                return Ok(Outcome {
+                    message: "no old kernels to remove".into(),
+                    freed_bytes: 0,
+                });
+            }
+            let mut args = vec!["purge", "-y"];
+            args.extend(packages.iter().map(String::as_str));
+            run_env(
+                "/usr/bin/apt-get",
+                &args,
+                &[("DEBIAN_FRONTEND", "noninteractive")],
+            )?;
+            Ok(Outcome {
+                message: format!("{} old kernel packages purged", packages.len()),
+                freed_bytes,
+            })
+        }
+        Action::CleanCoredumps => {
+            let (removed, freed_bytes) = clean_regular_files_in(Path::new(COREDUMP_DIR))?;
+            Ok(Outcome {
+                message: format!("{removed} crash dump files deleted"),
+                freed_bytes,
+            })
+        }
     }
+}
+
+/// Yalnızca doğrudan `dir` içindeki normal dosyaları siler; sembolik bağları ve alt klasörleri atlar.
+fn clean_regular_files_in(dir: &Path) -> Result<(usize, u64), String> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut removed = 0usize;
+    let mut freed = 0u64;
+    for entry in rd.filter_map(Result::ok) {
+        let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let len = meta.len();
+        std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        removed += 1;
+        freed += len;
+    }
+    Ok((removed, freed))
+}
+
+const KERNEL_PREFIXES: &[&str] = &[
+    "linux-image-unsigned-",
+    "linux-image-",
+    "linux-headers-",
+    "linux-modules-extra-",
+    "linux-modules-",
+    "linux-tools-",
+    "linux-cloud-tools-",
+];
+
+fn parse_release_stem(release: &str) -> Option<&str> {
+    let s = release.trim();
+    let (ver, rest) = s.split_once('-')?;
+    let mut parts = ver.split('.');
+    let (a, b, c) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some()
+        || a.is_empty()
+        || b.is_empty()
+        || c.is_empty()
+        || !a.bytes().all(|x| x.is_ascii_digit())
+        || !b.bytes().all(|x| x.is_ascii_digit())
+        || !c.bytes().all(|x| x.is_ascii_digit())
+    {
+        return None;
+    }
+    let abi_len = rest.bytes().take_while(|x| x.is_ascii_digit()).count();
+    if abi_len == 0 {
+        return None;
+    }
+    let after = &rest[abi_len..];
+    if !after.is_empty() && !after.starts_with('-') {
+        return None;
+    }
+    Some(&s[..ver.len() + 1 + abi_len])
+}
+
+fn parse_kernel_ver_key(stem: &str) -> Option<(u32, u32, u32, u32)> {
+    let (ver, abi) = stem.split_once('-')?;
+    let mut nums = ver.split('.');
+    let major = nums.next()?.parse::<u32>().ok()?;
+    let minor = nums.next()?.parse::<u32>().ok()?;
+    let patch = nums.next()?.parse::<u32>().ok()?;
+    if nums.next().is_some() {
+        return None;
+    }
+    let abi = abi.parse::<u32>().ok()?;
+    Some((major, minor, patch, abi))
+}
+
+fn parse_kernel_pkg_stem(pkg: &str) -> Option<&str> {
+    let rest = KERNEL_PREFIXES.iter().find_map(|p| pkg.strip_prefix(p))?;
+    parse_release_stem(rest)
+}
+
+fn valid_pkg_name(pkg: &str) -> bool {
+    pkg.starts_with("linux-")
+        && pkg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.:".contains(&b))
+}
+
+/// Çalışan çekirdeği ve en yeni 2 çekirdeği her zaman koruyarak kaldırılabilecek paketleri döndürür.
+fn removable_kernel_packages(
+    running_release: Option<&str>,
+    dpkg_output: &str,
+) -> (Vec<String>, u64) {
+    let Some(running) = running_release.and_then(parse_release_stem) else {
+        return (Vec::new(), 0);
+    };
+    let mut by_ver: BTreeMap<String, Vec<(String, u64)>> = BTreeMap::new();
+    for line in dpkg_output.lines() {
+        let mut fields = line.split('\t');
+        let (Some(status), Some(pkg), Some(size_kb)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if status != "install ok installed" || !valid_pkg_name(pkg) {
+            continue;
+        }
+        let Some(stem) = parse_kernel_pkg_stem(pkg) else {
+            continue;
+        };
+        let bytes = size_kb.trim().parse::<u64>().unwrap_or(0) * 1024;
+        by_ver
+            .entry(stem.to_string())
+            .or_default()
+            .push((pkg.to_string(), bytes));
+    }
+    let mut versions: Vec<(String, Vec<(String, u64)>)> = by_ver.into_iter().collect();
+    versions.sort_by(|(a, _), (b, _)| {
+        parse_kernel_ver_key(b)
+            .cmp(&parse_kernel_ver_key(a))
+            .then_with(|| b.cmp(a))
+    });
+
+    let mut pkgs = Vec::new();
+    let mut freed = 0u64;
+    for (idx, (ver, mut list)) in versions.into_iter().enumerate() {
+        if ver == running || idx < 2 {
+            continue;
+        }
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        for (p, b) in list {
+            pkgs.push(p);
+            freed += b;
+        }
+    }
+    (pkgs, freed)
 }
 
 fn json_str(s: &str) -> String {
@@ -442,5 +626,53 @@ mod tests {
             parse_journal_usage("Archived and active journals take up 2.0G in the file system."),
             Some(2 * 1024 * 1024 * 1024)
         );
+    }
+
+    #[test]
+    fn removable_kernels_keep_running_and_latest_two() {
+        let dpkg = "\
+install ok installed\tlinux-image-generic\t18
+install ok installed\tlinux-headers-generic\t18
+install ok installed\tlinux-image-6.8.0-45-generic\t14000
+install ok installed\tlinux-image-6.8.0-99-generic\t14500
+install ok installed\tlinux-image-6.8.0-151-generic\t14800
+install ok installed\tlinux-image-6.8.0-155-generic\t14800
+";
+        let (pkgs, freed) = removable_kernel_packages(Some("6.8.0-155-generic"), dpkg);
+        assert_eq!(
+            pkgs,
+            vec![
+                "linux-image-6.8.0-99-generic",
+                "linux-image-6.8.0-45-generic"
+            ]
+        );
+        assert_eq!(freed, (14500 + 14000) * 1024);
+
+        let (pkgs2, _) = removable_kernel_packages(Some("6.8.0-99-generic"), dpkg);
+        assert_eq!(pkgs2, vec!["linux-image-6.8.0-45-generic"]);
+
+        assert!(removable_kernel_packages(Some("invalid"), dpkg)
+            .0
+            .is_empty());
+        assert!(removable_kernel_packages(None, dpkg).0.is_empty());
+    }
+
+    #[test]
+    fn clean_regular_files_skips_symlinks_and_dirs() {
+        let dir = std::env::temp_dir().join(format!("bosun-helper-cd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("core.1"), vec![1u8; 256]).unwrap();
+        std::fs::write(dir.join("sub/keep"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("sub/keep"), dir.join("link")).unwrap();
+
+        let (count, freed) = clean_regular_files_in(&dir).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(freed, 256);
+        assert!(!dir.join("core.1").exists());
+        assert!(dir.join("sub/keep").exists());
+        assert!(dir.join("link").symlink_metadata().is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

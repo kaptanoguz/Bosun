@@ -67,6 +67,29 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
             }
             Ok(json!({ "entries": entries }))
         }
+        "report.latest" => {
+            let st = ctx.state.read().await;
+            let report = st.last_report.clone();
+            let markdown = report.as_ref().map(|r| r.to_markdown(st.cfg.language));
+            Ok(json!({ "report": report, "markdown": markdown }))
+        }
+        "report.generate" => {
+            let days = p["period_days"].as_u64().unwrap_or(7).clamp(1, 90) as u32;
+            let report = ctx.build_report(days).await;
+            crate::notify::save_report(&report);
+            let lang = {
+                let mut st = ctx.state.write().await;
+                st.last_report = Some(report.clone());
+                st.cfg.language
+            };
+            ctx.emit("report", serde_json::to_value(&report).unwrap_or_default());
+            Ok(json!({ "report": report, "markdown": report.to_markdown(lang) }))
+        }
+        "kernels.list" => {
+            let report = tokio::task::spawn_blocking(bosun_core::kernels::collect).await?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "disk.health" => Ok(json!({ "drives": ctx.state.read().await.drives })),
         _ => unreachable!("status does not handle {method}"),
     }
 }

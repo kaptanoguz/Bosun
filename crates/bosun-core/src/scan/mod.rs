@@ -251,7 +251,7 @@ pub fn scan_category_with(
             },
         ),
         // Disk ekranından seçilen dosyalar taramada aranmaz.
-        CategoryId::ChosenFile => Vec::new(),
+        CategoryId::ChosenFile | CategoryId::DuplicateFile => Vec::new(),
         CategoryId::LargeFiles => {
             let mut v = Vec::new();
             for r in &roots {
@@ -272,12 +272,12 @@ pub fn scan_category_with(
             }
             v
         }
-        CategoryId::AptCache => walk_files(
+        CategoryId::AptCache | CategoryId::Coredumps => walk_files(
             &roots[0],
             1,
             cancel,
             |_| false,
-            |p, _| p.extension().is_some_and(|e| e == "deb"),
+            |p, _| id == CategoryId::Coredumps || p.extension().is_some_and(|e| e == "deb"),
         ),
         CategoryId::FlatpakUnused => flatpak_unused(&roots[0]),
         CategoryId::ContainerCache => crate::containers::scan(),
@@ -292,6 +292,7 @@ pub fn scan_category_with(
         }
         CategoryId::OrphanPackages => leftovers::orphan_packages(),
         CategoryId::ResidualPackages => leftovers::residual_packages(),
+        CategoryId::OldKernels => crate::kernels::scan_items(),
         CategoryId::Journal => {
             let bytes = journal_bytes();
             if bytes > 0 {

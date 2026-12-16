@@ -24,6 +24,8 @@ pub const ALL_IDS: &[&str] = &[
     "flatpak-unused",
     "apt-autoremove",
     "purge-residual",
+    "remove-old-kernels",
+    "clean-coredumps",
 ];
 
 pub fn is_known(id: &str) -> bool {
@@ -116,6 +118,24 @@ pub fn info(id: &str, l: Lang) -> Option<ActionInfo> {
                 "Kaldırılmış paketlerin geride bıraktığı sistem ayar dosyalarını siler. Kurulu hiçbir şeye dokunulmaz.",
             ),
             vec!["dpkg --purge <packages in 'rc' state>"],
+            None,
+        ),
+        "remove-old-kernels" => (
+            l.s("Remove old Linux kernels", "Eski Linux çekirdeklerini kaldır"),
+            l.s(
+                "Purges kernel packages older than the running kernel and the latest fallback. At least two kernels are always kept.",
+                "Çalışan çekirdekten ve en son yedek sürümden daha eski çekirdek paketlerini kaldırır. Her zaman en az iki çekirdek korunur.",
+            ),
+            vec!["apt-get purge -y <old kernel packages (keeps running + latest fallback)>"],
+            None,
+        ),
+        "clean-coredumps" => (
+            l.s("Delete system crash dumps", "Sistem çökme dökümlerini sil"),
+            l.s(
+                "Deletes crash dump files in /var/lib/systemd/coredump. Installed programs and settings are not affected.",
+                "/var/lib/systemd/coredump içindeki çökme dökümü dosyalarını siler. Kurulu programlar ve ayarlar etkilenmez.",
+            ),
+            vec!["remove regular files in /var/lib/systemd/coredump"],
             None,
         ),
         _ => return None,

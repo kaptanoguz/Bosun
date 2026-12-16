@@ -17,6 +17,7 @@ pub enum CategoryId {
     OldLogs,
     Trash,
     Journal,
+    Coredumps,
     AptCache,
     FlatpakCache,
     DevCaches,
@@ -28,9 +29,12 @@ pub enum CategoryId {
     LeftoverConfigs,
     OrphanPackages,
     ResidualPackages,
+    OldKernels,
     LargeFiles,
     /// Disk kullanımı ekranından tek tek seçilen dosya.
     ChosenFile,
+    /// Yinelenen dosya bulucudan seçilen fazla kopya.
+    DuplicateFile,
 }
 
 /// Kullanıcıya gösterilen güvenlik seviyesi.
@@ -71,6 +75,7 @@ pub const ALL: &[CategoryId] = &[
     CategoryId::OldLogs,
     CategoryId::Trash,
     CategoryId::Journal,
+    CategoryId::Coredumps,
     CategoryId::AptCache,
     CategoryId::FlatpakCache,
     CategoryId::DevCaches,
@@ -82,6 +87,7 @@ pub const ALL: &[CategoryId] = &[
     CategoryId::LeftoverConfigs,
     CategoryId::OrphanPackages,
     CategoryId::ResidualPackages,
+    CategoryId::OldKernels,
     CategoryId::LargeFiles,
 ];
 
@@ -116,6 +122,8 @@ pub const USER_CACHE_EXCLUDE: &[&str] = &[
     "pypoetry",
     "go-build",
     "yarn",
+    "pnpm",
+    "deno",
     "huggingface",
 ];
 
@@ -126,6 +134,11 @@ pub const DEV_CACHES: &[&str] = &[
     ".cache/pypoetry",
     ".cache/go-build",
     ".cache/yarn",
+    ".cache/pnpm",
+    ".local/share/pnpm/store",
+    ".bun/install/cache",
+    ".cache/deno",
+    ".rustup/downloads",
     ".conda/pkgs",
     ".gradle/caches",
 ];
@@ -146,6 +159,7 @@ impl CategoryId {
             Self::OldLogs => "old_logs",
             Self::Trash => "trash",
             Self::Journal => "journal",
+            Self::Coredumps => "coredumps",
             Self::AptCache => "apt_cache",
             Self::FlatpakCache => "flatpak_cache",
             Self::DevCaches => "dev_caches",
@@ -157,8 +171,10 @@ impl CategoryId {
             Self::LeftoverConfigs => "leftover_configs",
             Self::OrphanPackages => "orphan_packages",
             Self::ResidualPackages => "residual_packages",
+            Self::OldKernels => "old_kernels",
             Self::LargeFiles => "large_files",
             Self::ChosenFile => "chosen_file",
+            Self::DuplicateFile => "duplicate_file",
         }
     }
 
@@ -176,6 +192,7 @@ impl CategoryId {
             Self::OldLogs => ("Old user logs", "Eski kullanıcı günlükleri"),
             Self::Trash => ("Trash", "Çöp kutusu"),
             Self::Journal => ("System logs (journald)", "Sistem günlükleri (journald)"),
+            Self::Coredumps => ("Crash dumps (coredump)", "Çökme dökümleri (coredump)"),
             Self::AptCache => ("APT package cache", "APT paket önbelleği"),
             Self::FlatpakCache => ("Flatpak app caches", "Flatpak uygulama önbellekleri"),
             Self::DevCaches => ("Developer caches", "Geliştirici önbellekleri"),
@@ -199,6 +216,7 @@ impl CategoryId {
                 "Settings of removed packages",
                 "Kaldırılmış paketlerin ayar dosyaları",
             ),
+            Self::OldKernels => ("Old Linux kernels", "Eski Linux çekirdekleri"),
             Self::LargeFiles => (
                 "Large files in Downloads",
                 "İndirilenlerdeki büyük dosyalar",
@@ -207,6 +225,7 @@ impl CategoryId {
                 "File chosen in Disk usage",
                 "Disk kullanımından seçilen dosya",
             ),
+            Self::DuplicateFile => ("Duplicate files", "Yinelenen dosyalar"),
         };
         lang.pick(en, tr)
     }
@@ -249,6 +268,10 @@ impl CategoryId {
                 "systemd logs. Shrinking to 500 MB is recommended; requires administrator rights.",
                 "systemd günlükleri. 500 MB'a indirilmesi önerilir; yönetici yetkisi gerekir.",
             ),
+            Self::Coredumps => (
+                "Memory snapshots saved by systemd when programs crash (/var/lib/systemd/coredump). Safe to remove unless you are debugging a crash. Requires administrator rights.",
+                "Programlar çöktüğünde systemd'nin kaydettiği bellek dökümleri (/var/lib/systemd/coredump). Hata ayıklamıyorsanız silinmesi güvenlidir. Yönetici yetkisi gerekir.",
+            ),
             Self::AptCache => (
                 "Downloaded .deb files of installed packages. Cleared with `sudo apt-get clean`.",
                 "Kurulmuş paketlerin indirilmiş .deb dosyaları. `sudo apt-get clean` ile temizlenir.",
@@ -258,8 +281,8 @@ impl CategoryId {
                 "Flatpak uygulamalarının önbellek klasörleri (~/.var/app/*/cache). Uygulamalar gerektiğinde yeniden oluşturur.",
             ),
             Self::DevCaches => (
-                "Download caches of pip, uv, Poetry, conda, Go, Yarn and Gradle. They are fetched again when needed.",
-                "pip, uv, Poetry, conda, Go, Yarn ve Gradle indirme önbellekleri. Gerektiğinde yeniden indirilir.",
+                "Download caches of pip, uv, Poetry, conda, Go, Yarn, pnpm, Bun, Deno, rustup and Gradle. They are fetched again when needed.",
+                "pip, uv, Poetry, conda, Go, Yarn, pnpm, Bun, Deno, rustup ve Gradle indirme önbellekleri. Gerektiğinde yeniden indirilir.",
             ),
             Self::SteamCache => (
                 "Compiled shaders per game. Steam rebuilds them; the first launch of a game may stutter briefly.",
@@ -293,9 +316,17 @@ impl CategoryId {
                 "System-wide configuration files left behind by removed packages. Requires administrator rights.",
                 "Kaldırılmış paketlerden geriye kalan sistem ayar dosyaları. Yönetici yetkisi gerekir.",
             ),
+            Self::OldKernels => (
+                "Kernel versions older than the running one and the previous fallback. At least two kernels are always kept. Requires administrator rights.",
+                "Çalışan çekirdekten ve bir önceki yedek sürümden daha eski çekirdekler. Her zaman en az iki çekirdek korunur. Yönetici yetkisi gerekir.",
+            ),
             Self::ChosenFile => (
                 "A file you picked in Disk usage. It goes to the trash after you approve the plan.",
                 "Disk kullanımında sizin seçtiğiniz dosya. Planı onayladıktan sonra çöp kutusuna taşınır.",
+            ),
+            Self::DuplicateFile => (
+                "Extra copies you picked in Duplicate finder. Moved to the trash only after you approve.",
+                "Yinelenen dosya bulucuda seçtiğiniz fazla kopyalar. Yalnızca onayladıktan sonra çöp kutusuna taşınır.",
             ),
             Self::LargeFiles => (
                 "Downloaded files larger than 500 MB. Never removed automatically; pick them one by one.",
@@ -313,6 +344,7 @@ impl CategoryId {
             | Self::NpmCache
             | Self::CargoCache
             | Self::Journal
+            | Self::Coredumps
             | Self::AptCache
             | Self::FlatpakCache
             | Self::DevCaches
@@ -325,8 +357,11 @@ impl CategoryId {
             | Self::Trash
             | Self::OrphanLaunchers
             | Self::OrphanPackages
+            | Self::OldKernels
             | Self::ContainerCache => Safety::Caution,
-            Self::LargeFiles | Self::LeftoverConfigs | Self::ChosenFile => Safety::ReviewOnly,
+            Self::LargeFiles | Self::LeftoverConfigs | Self::ChosenFile | Self::DuplicateFile => {
+                Safety::ReviewOnly
+            }
         }
     }
 
@@ -334,10 +369,12 @@ impl CategoryId {
         match self {
             Self::Trash => Method::Permanent,
             Self::Journal
+            | Self::Coredumps
             | Self::AptCache
             | Self::FlatpakUnused
             | Self::OrphanPackages
-            | Self::ResidualPackages => Method::Privileged,
+            | Self::ResidualPackages
+            | Self::OldKernels => Method::Privileged,
             Self::BrokenLinks => Method::Unlink,
             Self::ContainerCache => Method::Command,
             _ => Method::Trash,
@@ -365,6 +402,7 @@ impl CategoryId {
             Self::OldLogs => vec![home.join(".local/state")],
             Self::Trash => vec![home.join(".local/share/Trash")],
             Self::Journal => vec![PathBuf::from("/var/log/journal")],
+            Self::Coredumps => vec![PathBuf::from("/var/lib/systemd/coredump")],
             Self::AptCache => vec![PathBuf::from("/var/cache/apt/archives")],
             Self::FlatpakCache => {
                 // Tarayıcıların Flatpak önbellekleri BrowserCache'e aittir.
@@ -403,13 +441,13 @@ impl CategoryId {
                 home.join(".config/autostart"),
             ],
             Self::LeftoverConfigs => vec![home.join(".config"), home.join(".local/share")],
-            Self::OrphanPackages | Self::ResidualPackages => vec![],
+            Self::OrphanPackages | Self::ResidualPackages | Self::OldKernels => vec![],
             Self::LargeFiles => ["Downloads", "İndirilenler", "Download"]
                 .iter()
                 .map(|d| home.join(d))
                 .collect(),
-            // Bu kategorinin öğeleri yalnızca Disk ekranından gelir; yol, ev klasörüne göre denetlenir.
-            Self::ChosenFile => vec![home.to_path_buf()],
+            // Bu kategorilerin öğeleri ev klasörüne göre denetlenir.
+            Self::ChosenFile | Self::DuplicateFile => vec![home.to_path_buf()],
         }
     }
 
@@ -422,10 +460,12 @@ impl CategoryId {
     pub fn admin_action(self) -> Option<&'static str> {
         match self {
             Self::Journal => Some("journal-vacuum"),
+            Self::Coredumps => Some("clean-coredumps"),
             Self::AptCache => Some("apt-clean"),
             Self::FlatpakUnused => Some("flatpak-unused"),
             Self::OrphanPackages => Some("apt-autoremove"),
             Self::ResidualPackages => Some("purge-residual"),
+            Self::OldKernels => Some("remove-old-kernels"),
             _ => None,
         }
     }
@@ -434,10 +474,12 @@ impl CategoryId {
     pub fn manual_command(self) -> Option<&'static str> {
         match self {
             Self::Journal => Some("sudo journalctl --vacuum-size=500M"),
+            Self::Coredumps => Some("sudo rm -f /var/lib/systemd/coredump/*"),
             Self::AptCache => Some("sudo apt-get clean"),
             Self::FlatpakUnused => Some("flatpak uninstall --unused"),
             Self::OrphanPackages => Some("sudo apt autoremove --purge"),
             Self::ResidualPackages => Some("sudo apt purge '~c'"),
+            Self::OldKernels => Some("sudo apt-get autoremove --purge"),
             _ => None,
         }
     }

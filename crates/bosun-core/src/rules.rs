@@ -2,6 +2,7 @@
 
 use crate::categories::CategoryId;
 use crate::config::Thresholds;
+use crate::disk_health::{DriveHealth, DriveHealthStatus};
 use crate::growth::Growth;
 use crate::i18n::Lang;
 use crate::metrics::Snapshot;
@@ -40,6 +41,7 @@ pub struct RuleInput<'a> {
     pub growing: &'a [Growth],
     pub scan: Option<&'a ScanResult>,
     pub failed_units: &'a [String],
+    pub drives: &'a [DriveHealth],
     pub lang: Lang,
 }
 
@@ -314,6 +316,43 @@ pub fn evaluate(input: &RuleInput, t: &Thresholds) -> Vec<Finding> {
         }
     }
 
+    for d in input.drives {
+        let sev = match d.status {
+            DriveHealthStatus::Critical => Severity::Critical,
+            DriveHealthStatus::Warning => Severity::Warning,
+            _ => continue,
+        };
+        let mut details = Vec::new();
+        if let Some(w) = &d.warning {
+            details.push(w.clone());
+        }
+        if let Some(bad) = d.bad_sectors.filter(|&n| n > 0) {
+            details.push(l.s(format!("{bad} bad sectors"), format!("{bad} bozuk sektör")));
+        }
+        if let Some(t) = d.temp_c.filter(|&t| t >= 65.0) {
+            details.push(format!("{t:.0} °C"));
+        }
+        let detail = if details.is_empty() {
+            l.s(
+                "Back up important data and inspect SMART health.",
+                "Önemli verileri yedekleyin ve SMART sağlığını kontrol edin.",
+            )
+        } else {
+            details.join(" · ")
+        };
+        out.push(Finding {
+            id: format!("smart:{}", d.model),
+            severity: sev,
+            title: l.s(
+                format!("Drive health warning: {}", d.model),
+                format!("Disk sağlığı uyarısı: {}", d.model),
+            ),
+            detail,
+            category: None,
+            muted: false,
+        });
+    }
+
     out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     out
 }
@@ -436,6 +475,7 @@ mod tests {
             growing: &[],
             scan: None,
             failed_units: &[],
+            drives: &[],
             lang: Lang::En,
         };
         assert!(evaluate(&input(10), &t).is_empty());
@@ -464,6 +504,7 @@ mod tests {
                 growing: &g,
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
@@ -484,6 +525,7 @@ mod tests {
                 growing: &[],
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
@@ -498,6 +540,7 @@ mod tests {
                 growing: &[],
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
@@ -517,6 +560,7 @@ mod tests {
                 growing: &[],
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
@@ -539,6 +583,7 @@ mod tests {
                 growing: &[],
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
@@ -552,10 +597,57 @@ mod tests {
                 growing: &[],
                 scan: None,
                 failed_units: &[],
+                drives: &[],
                 lang: Lang::En,
             },
             &t,
         );
         assert_eq!(long.len(), 1);
+    }
+
+    #[test]
+    fn smart_warnings_create_findings_only_for_unhealthy_drives() {
+        let t = Thresholds::default();
+        let mut s = snap(50);
+        s.mem_used = 10;
+        let drives = [
+            DriveHealth {
+                model: "Good SSD".into(),
+                size_bytes: 512_000_000_000,
+                kind: "NVMe".into(),
+                status: DriveHealthStatus::Healthy,
+                temp_c: Some(40.0),
+                power_on_hours: Some(100),
+                bad_sectors: None,
+                warning: None,
+            },
+            DriveHealth {
+                model: "Failing HDD".into(),
+                size_bytes: 1_000_000_000_000,
+                kind: "HDD".into(),
+                status: DriveHealthStatus::Warning,
+                temp_c: Some(42.0),
+                power_on_hours: Some(5000),
+                bad_sectors: Some(4),
+                warning: None,
+            },
+        ];
+        let f = evaluate(
+            &RuleInput {
+                snapshot: &s,
+                mem_high_secs: 0,
+                cpu_high_secs: 0,
+                growing: &[],
+                scan: None,
+                failed_units: &[],
+                drives: &drives,
+                lang: Lang::En,
+            },
+            &t,
+        );
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].id, "smart:Failing HDD");
+        assert_eq!(f[0].severity, Severity::Warning);
+        assert!(f[0].detail.contains("4 bad sectors"));
     }
 }

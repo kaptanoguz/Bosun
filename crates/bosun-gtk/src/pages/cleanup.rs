@@ -8,10 +8,11 @@ use crate::shell::shell;
 use crate::ui;
 use adw::prelude::*;
 use bosun_core::categories::CategoryId;
+use bosun_core::kernels::{KernelReport, KernelStatus};
 use bosun_core::scan::{CategoryScan, Inspection};
 use bosun_core::{Method, Safety};
 use gtk::glib;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -46,6 +47,8 @@ pub struct Cleanup {
     progress_text: gtk::Label,
     search: gtk::SearchEntry,
     list: gtk::Box,
+    kernels_box: gtk::Box,
+    kernels: RefCell<Option<KernelReport>>,
     total: gtk::Label,
     count: gtk::Label,
     review: gtk::Button,
@@ -200,6 +203,10 @@ impl Cleanup {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 24);
         content.append(&list);
 
+        let kernels_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        kernels_box.set_visible(false);
+        content.append(&kernels_box);
+
         let total = gtk::Label::builder().xalign(0.0).build();
         total.add_css_class("title-3");
         total.add_css_class("numeric");
@@ -236,6 +243,8 @@ impl Cleanup {
             progress_text,
             search,
             list,
+            kernels_box,
+            kernels: RefCell::new(None),
             total,
             count,
             review,
@@ -324,6 +333,7 @@ impl Cleanup {
         drop(d);
         self.update_last_scan();
         self.rebuild_list();
+        self.load_kernels();
         self.update_progress();
     }
 
@@ -565,6 +575,71 @@ impl Cleanup {
             ));
         }
         self.update_total();
+        self.render_kernels();
+    }
+
+    fn load_kernels(self: &Rc<Self>) {
+        let p = self.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(rep) = client::get::<KernelReport>("kernels.list", Value::Null).await {
+                *p.kernels.borrow_mut() = Some(rep);
+                p.render_kernels();
+            }
+        });
+    }
+
+    fn render_kernels(&self) {
+        ui::clear_box(&self.kernels_box);
+        if !matches!(self.filter.get(), Filter::All | Filter::Admin)
+            || !self.search.text().trim().is_empty()
+        {
+            self.kernels_box.set_visible(false);
+            return;
+        }
+        let guard = self.kernels.borrow();
+        let Some(rep) = guard.as_ref() else {
+            self.kernels_box.set_visible(false);
+            return;
+        };
+        if rep.kernels.is_empty() {
+            self.kernels_box.set_visible(false);
+            return;
+        }
+
+        let desc = tv(
+            "kernels.bootSummary",
+            &[
+                ("size", i18n::bytes(rep.boot.bytes).into()),
+                ("n", rep.boot.file_count.into()),
+            ],
+        );
+        let pg = ui::group(&t("kernels.title"), &desc);
+        if !rep.removable_packages.is_empty() {
+            let b = ui::button(&t("clean.adminRun"));
+            b.add_css_class("suggested-action");
+            let pkgs = rep.removable_packages.clone();
+            b.connect_clicked(move |_| dialogs::admin("remove-old-kernels", pkgs.clone()));
+            pg.set_header_suffix(Some(&b));
+        }
+        let list = ui::boxed_list();
+        for k in &rep.kernels {
+            let r = ui::row(
+                &format!("Linux {}", k.version),
+                &tv("kernels.packages", &[("n", k.packages.len().into())]),
+            );
+            r.set_tooltip_text(Some(&k.packages.join(", ")));
+            let (label, class) = match k.status {
+                KernelStatus::Running => (t("kernels.running"), "success"),
+                KernelStatus::Protected => (t("kernels.protected"), "accent"),
+                KernelStatus::Removable => (t("kernels.removable"), "warning"),
+            };
+            r.add_suffix(&ui::tag(&label, class));
+            r.add_suffix(&ui::value(&i18n::bytes(k.bytes)));
+            list.append(&r);
+        }
+        pg.add(&list);
+        self.kernels_box.append(&pg);
+        self.kernels_box.set_visible(true);
     }
 
     /// "Son tarama 3 dk önce" metnini tazeler.

@@ -412,9 +412,13 @@ impl Settings {
         status.set_subtitle_lines(0);
         let remove = ui::button(&t("ai.removeKey"));
         remove.add_css_class("flat");
+        let test_btn = ui::button(&t("ai.test"));
+        test_btn.add_css_class("flat");
+        test_btn.set_sensitive(s.chat_enabled);
         let save = ui::button(&t("ai.save"));
         save.add_css_class("suggested-action");
         status.add_suffix(&remove);
+        status.add_suffix(&test_btn);
         status.add_suffix(&save);
         g.add(&status);
         g.add(&self.switch(
@@ -536,6 +540,27 @@ impl Settings {
             save.connect_clicked(move |_| f(false));
         }
         remove.connect_clicked(move |_| save_with(true));
+        test_btn.connect_clicked(|btn| {
+            let btn = btn.clone();
+            btn.set_sensitive(false);
+            btn.set_label(&t("ai.testing"));
+            glib::spawn_future_local(async move {
+                let res = client::call("chat.test", Value::Null).await;
+                btn.set_label(&t("ai.test"));
+                btn.set_sensitive(true);
+                match res {
+                    Ok(v) => {
+                        let model = v["model"].as_str().unwrap_or("").to_string();
+                        let ms = v["latency_ms"].as_u64().unwrap_or(0);
+                        shell().toast(&tv(
+                            "ai.testOk",
+                            &[("model", model.into()), ("ms", ms.into())],
+                        ));
+                    }
+                    Err(e) => shell().toast(&ui::error_text(&e)),
+                }
+            });
+        });
         g
     }
 

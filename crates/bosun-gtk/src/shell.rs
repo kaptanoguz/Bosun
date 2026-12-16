@@ -5,10 +5,11 @@
 
 use crate::client::{self, Incoming};
 use crate::i18n::{self, t, tv};
-use crate::pages::{chat, cleanup, disk, history, overview, settings, startup};
+use crate::pages::{chat, cleanup, disk, duplicates, history, overview, settings, startup};
 use crate::ui;
 use adw::prelude::*;
 use bosun_core::containers::Summary;
+use bosun_core::disk_health::DriveHealth;
 use bosun_core::metrics::Snapshot;
 use bosun_core::rules::{Finding, Severity};
 use bosun_core::scan::ScanResult;
@@ -75,6 +76,7 @@ pub struct Data {
     pub progress: Option<Progress>,
     pub findings: FindingsPayload,
     pub containers: Option<Summary>,
+    pub drives: Vec<DriveHealth>,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -106,8 +108,15 @@ impl Data {
     }
 }
 
-pub const VIEWS: [&str; 7] = [
-    "overview", "cleanup", "disk", "startup", "chat", "history", "settings",
+pub const VIEWS: [&str; 8] = [
+    "overview",
+    "cleanup",
+    "disk",
+    "duplicates",
+    "startup",
+    "chat",
+    "history",
+    "settings",
 ];
 
 fn view_icon(id: &str) -> &'static str {
@@ -115,6 +124,7 @@ fn view_icon(id: &str) -> &'static str {
         "overview" => "computer-symbolic",
         "cleanup" => "edit-clear-all-symbolic",
         "disk" => "drive-harddisk-symbolic",
+        "duplicates" => "edit-copy-symbolic",
         "startup" => "system-run-symbolic",
         "chat" => "chat-message-new-symbolic",
         "history" => "document-open-recent-symbolic",
@@ -140,6 +150,7 @@ pub struct Ui {
     pub overview: Rc<overview::Overview>,
     pub cleanup: Rc<cleanup::Cleanup>,
     pub disk: Rc<disk::Disk>,
+    pub duplicates: Rc<duplicates::Duplicates>,
     pub startup: Rc<startup::Startup>,
     pub chat: Rc<chat::Chat>,
     pub history: Rc<history::History>,
@@ -173,6 +184,7 @@ impl Ui {
     fn apply_narrow(&self, on: bool) {
         self.cleanup.set_narrow(on);
         self.disk.set_narrow(on);
+        self.duplicates.set_narrow(on);
     }
 }
 
@@ -311,6 +323,7 @@ impl Shell {
         ui.split.set_show_content(true);
         match id {
             "disk" => ui.disk.on_show(),
+            "duplicates" => ui.duplicates.on_show(),
             "startup" => ui.startup.on_show(),
             "history" => ui.history.on_show(),
             "settings" => ui.settings.on_show(),
@@ -369,6 +382,11 @@ impl Shell {
             self.data.borrow_mut().containers =
                 serde_json::from_value(c["summary"].clone()).ok().flatten();
             ui().overview.update_containers();
+        }
+        if let Ok(dh) = client::call("disk.health", Value::Null).await {
+            self.data.borrow_mut().drives =
+                serde_json::from_value(dh["drives"].clone()).unwrap_or_default();
+            ui().overview.update_drives();
         }
         // Servis yeniden başladıysa kayıtlı sohbeti geri getir (ekranda sohbet yoksa).
         if let Ok(h) = client::call("chat.history", json!({"conversation_id": "main"})).await {
@@ -457,6 +475,11 @@ impl Shell {
                     .flatten();
                 v.overview.update_containers();
             }
+            "disk_health" => {
+                self.data.borrow_mut().drives =
+                    serde_json::from_value(data["drives"].clone()).unwrap_or_default();
+                v.overview.update_drives();
+            }
             "scan_started" | "scan_progress" => {
                 {
                     let mut d = self.data.borrow_mut();
@@ -488,6 +511,10 @@ impl Shell {
             "plan_executed" => {
                 v.history.mark_dirty();
                 v.disk.reload();
+                v.duplicates.on_plan_executed();
+            }
+            "report" => {
+                v.history.mark_dirty();
             }
             "chat_delta" => {
                 if data["conversation_id"] == "main" {
@@ -697,6 +724,7 @@ fn build_ui(split: &adw::NavigationSplitView) -> Ui {
     let overview = overview::Overview::new();
     let cleanup = cleanup::Cleanup::new();
     let disk = disk::Disk::new();
+    let duplicates = duplicates::Duplicates::new();
     let startup = startup::Startup::new();
     let chat = chat::Chat::new();
     let history = history::History::new();
@@ -712,6 +740,7 @@ fn build_ui(split: &adw::NavigationSplitView) -> Ui {
     stack.add_named(&overview.widget(), Some("overview"));
     stack.add_named(&cleanup.widget(), Some("cleanup"));
     stack.add_named(&disk.widget(), Some("disk"));
+    stack.add_named(&duplicates.widget(), Some("duplicates"));
     stack.add_named(&startup.widget(), Some("startup"));
     stack.add_named(&chat.widget(), Some("chat"));
     stack.add_named(&history.widget(), Some("history"));
@@ -784,6 +813,7 @@ fn build_ui(split: &adw::NavigationSplitView) -> Ui {
         overview,
         cleanup,
         disk,
+        duplicates,
         startup,
         chat,
         history,

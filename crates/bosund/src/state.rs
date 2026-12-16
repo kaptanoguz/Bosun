@@ -5,10 +5,13 @@ use crate::notify::Notifier;
 use bosun_core::advice::{self, Advice};
 use bosun_core::config::Config;
 use bosun_core::containers;
+use bosun_core::disk_health::{self, DriveHealth};
+use bosun_core::duplicates::DuplicateScan;
 use bosun_core::growth::{Growth, GrowthTracker};
 use bosun_core::ipc::Event;
 use bosun_core::metrics::{Collector, HostInfo, Snapshot};
 use bosun_core::plan::CleanupPlan;
+use bosun_core::report::{self, MaintenanceReport, ReportInput};
 use bosun_core::rules::{self, Finding, RuleInput};
 use bosun_core::scan::{self, ScanResult};
 use bosun_core::Policy;
@@ -48,6 +51,9 @@ pub struct State {
     pub started: Instant,
     /// Docker/Podman özeti (yoksa None).
     pub containers: Option<containers::Summary>,
+    pub drives: Vec<DriveHealth>,
+    pub last_duplicates: Option<Arc<DuplicateScan>>,
+    pub last_report: Option<MaintenanceReport>,
     pub plans: HashMap<Uuid, CleanupPlan>,
     /// Sohbet geçmişi, hangi sağlayıcının biçiminde tutulduğuyla birlikte.
     pub chats: HashMap<String, (bosun_core::config::Provider, Vec<Value>)>,
@@ -66,6 +72,9 @@ pub struct Ctx {
     /// Süren taramayı iptal etmek için.
     pub scan_cancel: Arc<AtomicBool>,
     pub scanning: Arc<AtomicBool>,
+    /// Yinelenen dosya taraması durumu ve iptal bayrağı.
+    pub dup_cancel: Arc<AtomicBool>,
+    pub dup_scanning: Arc<AtomicBool>,
     pub http: reqwest::Client,
     /// Disk kullanımı ekranı için klasör boyutları ve ne zaman hesaplandıkları.
     pub usage: Arc<std::sync::Mutex<UsageCache>>,
@@ -122,6 +131,9 @@ impl Ctx {
             growing: vec![],
             started: Instant::now(),
             containers: None,
+            drives: Vec::new(),
+            last_duplicates: None,
+            last_report: crate::notify::load_report(),
             plans: HashMap::new(),
             chats: if cfg_persist {
                 load_chats()
@@ -139,6 +151,8 @@ impl Ctx {
             scan_finished: Default::default(),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scanning: Arc::new(AtomicBool::new(false)),
+            dup_cancel: Arc::new(AtomicBool::new(false)),
+            dup_scanning: Arc::new(AtomicBool::new(false)),
             usage: Arc::new(std::sync::Mutex::new(UsageCache {
                 generation: 0,
                 since: Instant::now(),
@@ -219,6 +233,23 @@ impl Ctx {
             .ok_or_else(|| anyhow::anyhow!("scan did not complete"))
     }
 
+    /// Son `period_days` gün için bakım raporu oluşturur (salt okuma).
+    pub async fn build_report(&self, period_days: u32) -> MaintenanceReport {
+        let audit_entries = self.audit.tail(500);
+        let st = self.state.read().await;
+        report::build(&ReportInput {
+            now: chrono::Utc::now(),
+            period_days,
+            audit_entries: &audit_entries,
+            snapshot: st.history.back(),
+            scan: st.scan.as_deref(),
+            findings: &st.findings,
+            advice_count: st.advice.len(),
+            failed_units: &st.failed_units,
+            growing: &st.growing,
+        })
+    }
+
     /// Kural motorunu güncel verilerle yeniden çalıştırır.
     pub async fn reevaluate(&self, notifier: &mut Notifier) {
         let mut st = self.state.write().await;
@@ -242,6 +273,7 @@ impl Ctx {
                 growing: &st.growing,
                 scan: scan.as_deref(),
                 failed_units: &st.failed_units,
+                drives: &st.drives,
                 lang: st.cfg.language,
             },
             &st.cfg.thresholds,
@@ -416,12 +448,50 @@ pub async fn scanner(ctx: Ctx) {
                     }
                     None => Vec::new(),
                 };
-                crate::notify::weekly_summary(scan.reclaimable_bytes(), notify_on && weekly, lang);
                 {
                     let mut st = ctx.state.write().await;
                     st.advice = advice;
                     st.failed_units = failed;
                     st.scan = Some(scan.clone());
+                }
+                let drives = tokio::task::spawn_blocking(disk_health::collect)
+                    .await
+                    .unwrap_or_default();
+                let drives_changed = {
+                    let mut st = ctx.state.write().await;
+                    let changed = st.drives != drives;
+                    if changed {
+                        st.drives = drives.clone();
+                    }
+                    changed
+                };
+                if drives_changed {
+                    ctx.emit("disk_health", json!({ "drives": drives }));
+                }
+                let now = chrono::Utc::now();
+                if crate::notify::check_weekly_clock(now) {
+                    let report = ctx.build_report(7).await;
+                    if report.reclaimable_bytes >= crate::notify::SUMMARY_MIN_BYTES
+                        || report.active_warnings > 0
+                        || report.failed_units_count > 0
+                        || report.freed_in_period_bytes > 0
+                    {
+                        crate::notify::record_weekly_sent(now);
+                        crate::notify::save_report(&report);
+                        ctx.state.write().await.last_report = Some(report.clone());
+                        ctx.audit.append(
+                            "weekly_report",
+                            json!({
+                                "reclaimable_bytes": report.reclaimable_bytes,
+                                "freed_in_period_bytes": report.freed_in_period_bytes,
+                                "cleanups_in_period": report.cleanups_in_period,
+                                "active_warnings": report.active_warnings,
+                                "failed_units_count": report.failed_units_count,
+                            }),
+                        );
+                        crate::notify::send_weekly_report(&report, notify_on && weekly, lang);
+                        ctx.emit("report", serde_json::to_value(&report).unwrap_or_default());
+                    }
                 }
                 tracing::info!(
                     "scan finished in {} ms, {} reclaimable",

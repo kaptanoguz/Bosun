@@ -281,3 +281,119 @@ fn usage_cache_invalidates_after_cleanup() {
     assert_eq!(after["ok"], true, "{after}");
     assert_eq!(thumb_bytes(&after), 0);
 }
+
+#[test]
+fn duplicates_scan_plan_and_keep_one_guard() {
+    let d = start(|home| {
+        let dl = home.join("Downloads");
+        std::fs::create_dir_all(&dl).unwrap();
+        let data = vec![0x77u8; 8192];
+        let orig = dl.join("keep_me.bin");
+        std::fs::write(&orig, &data).unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        std::fs::write(dl.join("extra_copy.bin"), &data).unwrap();
+        std::fs::hard_link(&orig, dl.join("hardlink.bin")).unwrap();
+        std::fs::write(dl.join("unique.bin"), vec![0x88u8; 8192]).unwrap();
+    });
+    let mut c = Client::new(&d.sock);
+
+    let dl = d.home.join("Downloads");
+    let scan = c.call("duplicates.scan", json!({"path": dl, "min_bytes": 1}));
+    assert_eq!(scan["ok"], true, "{scan}");
+    let groups = scan["result"]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    let files = groups[0]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "hardlink must be excluded");
+
+    let oldest = files[0]["path"].as_str().unwrap();
+    let newest = files[1]["path"].as_str().unwrap();
+
+    // Her grupta en az bir kopya korunmalı: ikisini birden seçmek reddedilir.
+    let both = c.call("duplicates.plan", json!({"paths": [oldest, newest]}));
+    assert_eq!(both["ok"], false, "selecting all copies must be rejected");
+
+    // Taramada yinelenen olmayan dosya reddedilir.
+    let uniq = c.call("duplicates.plan", json!({"paths": [dl.join("unique.bin")]}));
+    assert_eq!(uniq["ok"], false, "unique file must be rejected");
+
+    // Yalnızca fazla kopyayı seçmek onaylanır ve çöp kutusuna taşınır.
+    let plan = c.call("duplicates.plan", json!({"paths": [newest]}));
+    assert_eq!(plan["ok"], true, "{plan}");
+    let p = &plan["result"];
+    let rep = c.call(
+        "plan.approve",
+        json!({"plan_id": p["id"], "digest": p["digest"]}),
+    );
+    assert_eq!(rep["ok"], true, "{rep}");
+    assert_eq!(rep["result"]["trashed"], 1);
+    assert!(dl.join("keep_me.bin").exists(), "original must remain");
+    assert!(
+        !dl.join("extra_copy.bin").exists(),
+        "duplicate must be trashed"
+    );
+
+    // Temizlik sonrası yeniden taramadan eski tarama üzerinden plan oluşturulamaz.
+    let stale = c.call("duplicates.plan", json!({"paths": [oldest]}));
+    assert_eq!(stale["ok"], false, "stale duplicate scan must be cleared");
+}
+
+#[test]
+fn report_generate_and_latest() {
+    let d = start(|home| {
+        let t = home.join(".cache/thumbnails/normal");
+        std::fs::create_dir_all(&t).unwrap();
+        std::fs::write(t.join("a.png"), vec![0u8; 4096]).unwrap();
+    });
+    let mut c = Client::new(&d.sock);
+
+    let scan = c.call("scan", json!({"refresh": true}));
+    assert_eq!(scan["ok"], true, "{scan}");
+    let plan = c.call("plan.create", json!({"categories": ["thumbnails"]}))["result"].clone();
+    let rep = c.call(
+        "plan.approve",
+        json!({"plan_id": plan["id"], "digest": plan["digest"]}),
+    );
+    assert_eq!(rep["ok"], true, "{rep}");
+
+    let gen = c.call("report.generate", json!({"period_days": 7}));
+    assert_eq!(gen["ok"], true, "{gen}");
+    let r = &gen["result"]["report"];
+    assert!(r["freed_in_period_bytes"].as_u64().unwrap() >= 4096);
+    assert!(r["cleanups_in_period"].as_u64().unwrap() >= 1);
+    assert!(!gen["result"]["markdown"].as_str().unwrap().is_empty());
+
+    let latest = c.call("report.latest", json!({}));
+    assert_eq!(latest["ok"], true, "{latest}");
+    assert_eq!(
+        latest["result"]["report"]["generated_at"],
+        r["generated_at"]
+    );
+}
+
+#[test]
+fn kernels_list_returns_report() {
+    let d = start(|_| {});
+    let mut c = Client::new(&d.sock);
+    let r = c.call("kernels.list", json!({}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["result"]["boot"]["bytes"].is_u64());
+    assert!(r["result"]["kernels"].is_array());
+}
+
+#[test]
+fn chat_test_fails_cleanly_without_key() {
+    let d = start(|_| {});
+    let mut c = Client::new(&d.sock);
+    let r = c.call("chat.test", json!({}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap_or("").contains("API key"));
+}
+
+#[test]
+fn disk_health_returns_drives_array() {
+    let d = start(|_| {});
+    let mut c = Client::new(&d.sock);
+    let r = c.call("disk.health", json!({}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["result"]["drives"].is_array());
+}

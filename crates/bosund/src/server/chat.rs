@@ -47,6 +47,7 @@ pub async fn handle(ctx: &Ctx, method: &str, p: &Value) -> Result<Value> {
                 .append("chat_cleared", json!({"conversations": n}));
             Ok(json!({"cleared": n}))
         }
+        "chat.test" => agent::test_connection(ctx).await,
         _ => unreachable!("chat does not handle {method}"),
     }
 }

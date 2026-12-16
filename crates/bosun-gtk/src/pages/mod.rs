@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod cleanup;
 pub mod disk;
+pub mod duplicates;
 pub mod history;
 pub mod overview;
 pub mod settings;
