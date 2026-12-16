@@ -1,1 +1,152 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="64" y="64" width="896" height="896" rx="208" fill="#13202B"/><path d="M236.6 750.5 A318 318 0 1 1 787.4 750.5" fill="none" stroke="#2B3A47" stroke-width="56" stroke-linecap="round"/><path d="M236.6 750.5 A318 318 0 0 1 729.7 359.7" fill="none" stroke="#DDAA44" stroke-width="56" stroke-linecap="round"/><line x1="304.2" y1="471.5" x2="338.8" y2="491.5" stroke="#DDAA44" stroke-width="20" stroke-linecap="round"/><line x1="512.0" y1="351.5" x2="512.0" y2="391.5" stroke="#DDAA44" stroke-width="20" stroke-linecap="round"/><line x1="719.8" y1="471.5" x2="685.2" y2="491.5" stroke="#4A5A68" stroke-width="20" stroke-linecap="round"/><path d="M679.0 413.6 L528.0 606.6 L476.8 648.9 L456.9 630.3 L496.0 576.4 Z" fill="#F2EADB" stroke="#F2EADB" stroke-width="8" stroke-linejoin="round"/><circle cx="512" cy="591.5" r="42" fill="#DDAA44"/><circle cx="512" cy="591.5" r="14" fill="#13202B"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+
+  <defs>
+    <!-- Dark slate badge gradients -->
+    <linearGradient id="badge-bg" x1="160" y1="64" x2="864" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222C37"/>
+      <stop offset="52%" stop-color="#151D25"/>
+      <stop offset="100%" stop-color="#0D1218"/>
+    </linearGradient>
+    <linearGradient id="badge-rim" x1="180" y1="64" x2="844" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A5C6E" stop-opacity="0.85"/>
+      <stop offset="45%" stop-color="#283542" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#090D12" stop-opacity="0.9"/>
+    </linearGradient>
+
+    <!-- Brushed copper & bronze bezel gradients -->
+    <linearGradient id="copper-bezel" x1="200" y1="160" x2="840" y2="860" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6BE62"/>
+      <stop offset="22%" stop-color="#CF7A34"/>
+      <stop offset="52%" stop-color="#8B431B"/>
+      <stop offset="78%" stop-color="#B9652B"/>
+      <stop offset="100%" stop-color="#58260E"/>
+    </linearGradient>
+    <linearGradient id="copper-bevel-inner" x1="780" y1="780" x2="240" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E79C48"/>
+      <stop offset="40%" stop-color="#7B3915"/>
+      <stop offset="100%" stop-color="#3C1A09"/>
+    </linearGradient>
+    <linearGradient id="copper-rivet" x1="-1" y1="-1" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F8C86E"/>
+      <stop offset="50%" stop-color="#BA6328"/>
+      <stop offset="100%" stop-color="#59260D"/>
+    </linearGradient>
+
+    <!-- Dial face -->
+    <radialGradient id="dial-bg" cx="46%" cy="40%" r="62%">
+      <stop offset="0%" stop-color="#232E3A"/>
+      <stop offset="65%" stop-color="#141C24"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </radialGradient>
+
+    <!-- Gauge active arc: rich copper to glowing amber -->
+    <linearGradient id="amber-arc" x1="220" y1="680" x2="770" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B8551E"/>
+      <stop offset="45%" stop-color="#E18D35"/>
+      <stop offset="82%" stop-color="#F4B650"/>
+      <stop offset="100%" stop-color="#FDE08D"/>
+    </linearGradient>
+    <linearGradient id="amber-glow" x1="220" y1="680" x2="770" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C85D22" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#EDA03E" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFD470" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Needle & hub -->
+    <linearGradient id="needle-light" x1="380" y1="650" x2="710" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DFD2BC"/>
+      <stop offset="55%" stop-color="#F5ECDC"/>
+      <stop offset="100%" stop-color="#FFF9EE"/>
+    </linearGradient>
+    <linearGradient id="needle-shade" x1="380" y1="650" x2="710" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9A8E7D"/>
+      <stop offset="65%" stop-color="#C9BCA8"/>
+      <stop offset="100%" stop-color="#E8DEC8"/>
+    </linearGradient>
+    <radialGradient id="hub-copper" cx="38%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#FBE094"/>
+      <stop offset="38%" stop-color="#DC8633"/>
+      <stop offset="78%" stop-color="#8A4018"/>
+      <stop offset="100%" stop-color="#4A1F0B"/>
+    </radialGradient>
+    <linearGradient id="glass-sheen" x1="260" y1="180" x2="620" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#DCE8F2" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- Dark slate squircle badge -->
+  <rect x="64" y="64" width="896" height="896" rx="216" fill="url(#badge-bg)"/>
+  <rect x="67" y="67" width="890" height="890" rx="213" fill="none" stroke="url(#badge-rim)" stroke-width="6"/>
+  <rect x="92" y="92" width="840" height="840" rx="188" fill="none" stroke="#2D3B49" stroke-opacity="0.45" stroke-width="2.5"/>
+
+  <!-- Cast shadow under porthole bezel -->
+  <circle cx="512" cy="526" r="400" fill="#06090D" fill-opacity="0.65"/>
+
+  <!-- Heavy copper porthole bezel -->
+  <circle cx="512" cy="512" r="396" fill="url(#copper-bezel)"/>
+  <circle cx="512" cy="512" r="394" fill="none" stroke="#FBE096" stroke-opacity="0.32" stroke-width="3"/>
+  <circle cx="512" cy="512" r="332" fill="url(#copper-bevel-inner)"/>
+  <circle cx="512" cy="512" r="316" fill="#090D12"/>
+
+  <!-- Recessed dark slate dial face -->
+  <circle cx="512" cy="512" r="306" fill="url(#dial-bg)"/>
+  <circle cx="512" cy="512" r="298" fill="none" stroke="#2D3B48" stroke-width="2"/>
+  <circle cx="512" cy="512" r="154" fill="none" stroke="#232F3B" stroke-width="2"/>
+
+  <!-- 6 slotted porthole rivets -->
+  <circle cx="825.50" cy="693.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="825.50" cy="693.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="822.17" cy="689.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="828.70" y1="702.85" x2="822.30" y2="683.15" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="828.70" y1="702.85" x2="822.30" y2="683.15" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/> <circle cx="512.00" cy="874.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="512.00" cy="874.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="508.67" cy="870.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="503.12" y1="879.34" x2="520.88" y2="868.66" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="503.12" y1="879.34" x2="520.88" y2="868.66" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/> <circle cx="198.50" cy="693.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="198.50" cy="693.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="195.17" cy="689.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="191.30" y1="685.55" x2="205.70" y2="700.45" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="191.30" y1="685.55" x2="205.70" y2="700.45" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/> <circle cx="198.50" cy="331.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="198.50" cy="331.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="195.17" cy="327.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="204.14" y1="322.31" x2="192.86" y2="339.69" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="204.14" y1="322.31" x2="192.86" y2="339.69" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/> <circle cx="512.00" cy="150.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="512.00" cy="150.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="508.67" cy="146.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="521.74" y1="153.54" x2="502.26" y2="146.46" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="521.74" y1="153.54" x2="502.26" y2="146.46" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/> <circle cx="825.50" cy="331.00" r="22.94" fill="#1C1009" fill-opacity="0.72"/>
+  <circle cx="825.50" cy="331.00" r="18.50" fill="url(#copper-rivet)"/>
+  <circle cx="822.17" cy="327.67" r="13.32" fill="none" stroke="#F9CC74" stroke-opacity="0.45" stroke-width="2.22"/>
+  <line x1="824.24" y1="341.28" x2="826.76" y2="320.72" stroke="#2A150B" stroke-width="4.44" stroke-linecap="round"/>
+  <line x1="824.24" y1="341.28" x2="826.76" y2="320.72" stroke="#F6BF60" stroke-opacity="0.35" stroke-width="1.48" stroke-linecap="round" transform="translate(0.8,1.2)"/>
+
+  <!-- Gauge track + active copper-amber arc -->
+  <path d="M 288.57 641.00 A 258.00 258.00 0 1 1 735.43 641.00" fill="none" stroke="#25313D" stroke-width="48" stroke-linecap="round"/>
+  <path d="M 288.57 641.00 A 258.00 258.00 0 1 1 735.43 641.00" fill="none" stroke="#18212A" stroke-width="36" stroke-linecap="round"/>
+  <path d="M 288.57 641.00 A 258.00 258.00 0 0 1 725.89 367.73" fill="none" stroke="url(#amber-glow)" stroke-width="58" stroke-linecap="round"/>
+  <path d="M 288.57 641.00 A 258.00 258.00 0 0 1 725.89 367.73" fill="none" stroke="url(#amber-arc)" stroke-width="40" stroke-linecap="round"/>
+  <path d="M 289.10 620.72 A 248.00 248.00 0 0 1 707.43 359.32" fill="none" stroke="#FFF2C2" stroke-opacity="0.32" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Precision tick marks & 12 o'clock diamond -->
+  <line x1="324.94" y1="620.00" x2="347.46" y2="607.00" stroke="#F3BA58" stroke-width="8.0" stroke-linecap="round"/> <line x1="303.36" y1="567.90" x2="316.88" y2="564.28" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="296.00" y1="512.00" x2="310.00" y2="512.00" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="303.36" y1="456.10" x2="316.88" y2="459.72" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="324.94" y1="404.00" x2="347.46" y2="417.00" stroke="#F3BA58" stroke-width="8.0" stroke-linecap="round"/> <line x1="359.26" y1="359.26" x2="369.16" y2="369.16" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="404.00" y1="324.94" x2="411.00" y2="337.06" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="456.10" y1="303.36" x2="459.72" y2="316.88" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="512.00" y1="296.00" x2="512.00" y2="322.00" stroke="#F3BA58" stroke-width="8.0" stroke-linecap="round"/> <line x1="567.90" y1="303.36" x2="564.28" y2="316.88" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="620.00" y1="324.94" x2="613.00" y2="337.06" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="664.74" y1="359.26" x2="654.84" y2="369.16" stroke="#CF7E35" stroke-width="4.2" stroke-linecap="round"/> <line x1="699.06" y1="404.00" x2="676.54" y2="417.00" stroke="#596A7B" stroke-width="8.0" stroke-linecap="round"/> <line x1="720.64" y1="456.10" x2="707.12" y2="459.72" stroke="#3B4957" stroke-width="4.2" stroke-linecap="round"/> <line x1="728.00" y1="512.00" x2="714.00" y2="512.00" stroke="#3B4957" stroke-width="4.2" stroke-linecap="round"/> <line x1="720.64" y1="567.90" x2="707.12" y2="564.28" stroke="#3B4957" stroke-width="4.2" stroke-linecap="round"/> <line x1="699.06" y1="620.00" x2="676.54" y2="607.00" stroke="#596A7B" stroke-width="8.0" stroke-linecap="round"/>
+  <polygon points="512.0,328.0 520.0,338.0 512.0,348.0 504.0,338.0" fill="#F6C35E"/>
+  <circle cx="288.57" cy="641.00" r="6.5" fill="#E6953B" fill-opacity="0.7"/> <circle cx="735.43" cy="641.00" r="6.5" fill="#435362" fill-opacity="0.7"/>
+  <rect x="448" y="694" width="128" height="22" rx="11" fill="#1A242E" stroke="#364656" stroke-width="2.5"/><rect x="466" y="702" width="92" height="6" rx="3" fill="#B86B2D" fill-opacity="0.7"/>
+
+  <!-- Sculpted faceted needle -->
+  <polygon points="705.99,381.15 500.26,494.59 453.89,531.44 444.02,557.85 472.21,558.59 523.74,529.41" fill="#070B0E" fill-opacity="0.58" transform="translate(5.0,9.0)"/>
+  <polygon points="705.99,381.15 512.00,512.00 444.02,557.85 472.21,558.59 523.74,529.41" fill="url(#needle-light)"/>
+  <polygon points="705.99,381.15 500.26,494.59 453.89,531.44 444.02,557.85 512.00,512.00" fill="url(#needle-shade)"/>
+  <line x1="444.02" y1="557.85" x2="705.99" y2="381.15" stroke="#FFF7E8" stroke-opacity="0.65" stroke-width="2.2" stroke-linecap="round"/>
+
+  <!-- Layered copper central hub -->
+  <circle cx="515" cy="519" r="56" fill="#06090D" fill-opacity="0.55"/>
+  <circle cx="512" cy="512" r="54" fill="url(#hub-copper)"/>
+  <circle cx="512" cy="512" r="53" fill="none" stroke="#FDE39C" stroke-opacity="0.45" stroke-width="2.5"/>
+  <circle cx="512" cy="512" r="31" fill="#172029" stroke="#7E3B16" stroke-width="3"/>
+  <circle cx="512" cy="512" r="14" fill="url(#copper-rivet)"/>
+
+  <!-- Convex glass highlight -->
+  <path d="M 244 432 A 284 284 0 0 1 650 264 A 340 310 0 0 0 260 510 Z" fill="url(#glass-sheen)"/>
+</svg>
